@@ -1,176 +1,190 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CalendarDays, CarFront, CircleAlert, LoaderCircle, MapPin, ShieldCheck } from 'lucide-react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Check } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { bookingApi } from '../api/bookingApi';
 import { customerApi } from '../api/customerApi';
-import { useToast } from '../hooks/useToast';
+import { CustomerKyc } from './customer/CustomerPages';
+import RentalVehiclePhoto from './customer/RentalVehiclePhoto';
+import { canRequestRental, modes, rentalButton, rentalCard, rentalModes, rentalMoney, rentalRate, SELF_DRIVE, vehicleLocation, vehicleName } from './customer/rental';
 
-function localDateTimeValue(date) {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
+const kycStep = 'Documents';
+const termsStep = 'Review & terms';
+const paymentStep = 'Payment';
+const dayMs = 86_400_000;
+const field = 'mt-2 block w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 font-normal focus:outline-orange-500';
+const backButton = 'rounded-xl border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-semibold disabled:opacity-50';
+
+function localDateTime(date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-function rateFor(vehicle, bookingType) {
-  const dailyRate = Number(vehicle?.dailyrate || vehicle?.daily_rate || 0);
-  const withDriverRate = Number(vehicle?.withdriverrate || vehicle?.with_driver_rate || 0);
-  return bookingType === 'WITH_DRIVER' && withDriverRate > 0 ? withDriverRate : dailyRate;
-}
-
-function currency(value) {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value || 0);
-}
-
-export default function Booking() {
-  const [searchParams] = useSearchParams();
+function Checkout({ vehicleId, initialMode, initialPickup, initialReturn }) {
   const navigate = useNavigate();
-  const toast = useToast();
-  const vehicleId = searchParams.get('vehicleId');
   const [vehicle, setVehicle] = useState(null);
-  const [loadingVehicle, setLoadingVehicle] = useState(true);
+  const [profile, setProfile] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [minimumPickupDate] = useState(() => localDateTimeValue(new Date()));
-  const [pickupDate, setPickupDate] = useState(() => localDateTimeValue(new Date(Date.now() + 24 * 60 * 60 * 1000)));
-  const [returnDate, setReturnDate] = useState(() => localDateTimeValue(new Date(Date.now() + 48 * 60 * 60 * 1000)));
-  const [bookingType, setBookingType] = useState('WITHOUT_DRIVER');
+  const [step, setStep] = useState(0);
+  const [mode, setMode] = useState(initialMode);
+  const [pickupDate, setPickupDate] = useState(() => initialPickup || localDateTime(new Date(Date.now() + dayMs)));
+  const [returnDate, setReturnDate] = useState(() => initialReturn || localDateTime(new Date(Date.now() + 3 * dayMs)));
   const [pickupLocation, setPickupLocation] = useState('');
   const [returnLocation, setReturnLocation] = useState('');
+  const [accepted, setAccepted] = useState(false);
+  const [kycComplete, setKycComplete] = useState(false);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     let active = true;
-    if (!vehicleId) return () => { active = false; };
-    customerApi.vehicle(vehicleId)
-      .then(({ data }) => {
-        if (active) {
-          setVehicle(data);
-          setPickupLocation(data.location || data.city || '');
-          setReturnLocation(data.location || data.city || '');
-          setLoadError('');
-        }
+    Promise.all([customerApi.vehicle(vehicleId), customerApi.profile()])
+      .then(([vehicleResponse, profileResponse]) => {
+        if (!active) return;
+        const listing = vehicleResponse.data;
+        const available = rentalModes(listing);
+        setVehicle(listing);
+        setProfile(profileResponse.data);
+        setMode(available.includes(initialMode) ? initialMode : available[0]);
+        setPickupLocation(vehicleLocation(listing));
+        setReturnLocation(vehicleLocation(listing));
       })
       .catch((requestError) => {
-        if (active) setLoadError(requestError?.response?.data?.message || 'This vehicle is not available for booking.');
-      })
-      .finally(() => {
-        if (active) setLoadingVehicle(false);
+        if (active) setLoadError(requestError.response?.data?.message || 'Could not load checkout details.');
       });
     return () => { active = false; };
-  }, [vehicleId]);
+  }, [vehicleId, initialMode]);
 
-  const estimate = useMemo(() => {
-    if (!pickupDate || !returnDate || new Date(returnDate) <= new Date(pickupDate)) return 0;
-    const seconds = (new Date(returnDate) - new Date(pickupDate)) / 1000;
-    const days = Math.max(1, Math.ceil(seconds / 86400));
-    return rateFor(vehicle, bookingType) * days;
-  }, [bookingType, pickupDate, returnDate, vehicle]);
+  const elapsed = Date.parse(`${returnDate}Z`) - Date.parse(`${pickupDate}Z`);
+  const days = elapsed > 0 ? Math.ceil(elapsed / dayMs) : 0;
+  const requiresKyc = mode === SELF_DRIVE;
+  const steps = ['Schedule', 'Trip details', ...(requiresKyc ? [kycStep] : []), termsStep, paymentStep];
+  const currentStep = steps[step];
+  const changeStep = (next) => { setError(''); setStep(next); };
 
-  const submit = async (event) => {
+  async function advance(event) {
     event.preventDefault();
-    if (new Date(pickupDate) <= new Date() || new Date(returnDate) <= new Date(pickupDate)) {
-      toast.error('Choose a future pickup time and a return time after pickup.');
+    if (step === 0 || currentStep === paymentStep) {
+      if (new Date(pickupDate) <= new Date() || !(elapsed > 0) || days > 30 || !pickupLocation.trim() || !returnLocation.trim()) {
+        setStep(0);
+        setError('Enter both locations and choose a future pickup and a later return within 30 days.');
+        return;
+      }
+    }
+    if (currentStep === kycStep && !kycComplete) return;
+    if (currentStep !== paymentStep) {
+      changeStep(step + 1);
       return;
     }
-    if (!pickupLocation.trim() || !returnLocation.trim()) {
-      toast.error('Enter pickup and return locations.');
-      return;
-    }
+    if (!accepted || submitting || (requiresKyc && !kycComplete)) return;
     setSubmitting(true);
+    setError('');
     try {
       const { data } = await bookingApi.create({
-        vehicleId: Number(vehicleId),
-        bookingType,
-        pickupDate,
-        returnDate,
-        pickupLocation,
-        returnLocation,
+        vehicleId: Number(vehicleId), bookingType: mode, pickupDate, returnDate,
+        pickupLocation: pickupLocation.trim(), returnLocation: returnLocation.trim(),
       });
-      toast.success(`Booking request #${data.id} sent to the vendor.`);
-      navigate('/booking-success', { state: { booking: data } });
+      navigate('/customer/booking-success', { replace: true, state: { booking: data } });
     } catch (requestError) {
-      toast.error(requestError?.response?.data?.message || 'Could not create your booking. Please check availability and try again.');
+      setError(requestError.response?.data?.detail || requestError.response?.data?.message || 'Could not send your booking request. Try again.');
     } finally {
       setSubmitting(false);
     }
-  };
-
-  if (!vehicleId) {
-    return (
-      <div className="mx-auto max-w-2xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <CircleAlert size={36} className="mx-auto text-amber-500" />
-        <h1 className="mt-4 text-2xl font-extrabold text-slate-900">Choose a vehicle first</h1>
-        <p className="mt-2 text-sm text-slate-500">Browse the available vehicles and select one before choosing your trip dates.</p>
-        <Link to="/customer/vehicles" className="mt-6 inline-flex rounded-xl bg-[#FF6B00] px-5 py-3 text-sm font-bold text-white">Browse available vehicles</Link>
-      </div>
-    );
-  }
-  if (loadingVehicle) return <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-slate-500"><LoaderCircle className="animate-spin" size={20} />Loading vehicle…</div>;
-  if (loadError || !vehicle) {
-    return (
-      <div className="mx-auto max-w-2xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <CircleAlert size={36} className="mx-auto text-amber-500" />
-        <h1 className="mt-4 text-2xl font-extrabold text-slate-900">Choose a vehicle first</h1>
-        <p className="mt-2 text-sm text-slate-500">{loadError || 'Browse the vehicles currently available for rent.'}</p>
-        <Link to="/customer/vehicles" className="mt-6 inline-flex rounded-xl bg-[#FF6B00] px-5 py-3 text-sm font-bold text-white">Browse available vehicles</Link>
-      </div>
-    );
   }
 
-  const vehicleName = vehicle.title || `${vehicle.brand || ''} ${vehicle.model || ''}`.trim() || 'Vehicle rental';
+  const back = <Link to={{ pathname: `/customer/vehicles/${vehicleId}`, search: new URLSearchParams({ mode, pickupDate: pickupDate.slice(0, 10), returnDate: returnDate.slice(0, 10) }).toString() }} className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-orange-700"><ArrowLeft size={16} />Vehicle details</Link>;
+  if (loadError) return <>{back}<p role="alert" className={rentalCard}>{loadError}</p></>;
+  if (!vehicle) return <p role="status" className="p-6 text-slate-600">Loading checkout…</p>;
+  if (!mode || !canRequestRental(vehicle)) return <>{back}<p role="alert" className={rentalCard}>This vehicle is currently unavailable for booking.</p></>;
 
-  return (
-    <div className="mx-auto max-w-5xl">
-      <Link to="/customer/vehicles" className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-[#B54700]"><ArrowLeft size={16} />Back to vehicles</Link>
-      <div className="mb-7">
-        <p className="text-xs font-bold uppercase tracking-[.16em] text-[#D95400]">Plan your trip</p>
-        <h1 className="mt-1 text-3xl font-black text-[#172033]">Request a booking</h1>
-        <p className="mt-2 max-w-2xl text-sm text-slate-500">The vendor confirms availability first. You can then pay securely from My Bookings.</p>
-      </div>
+  const rate = rentalRate(vehicle, mode);
+  const deposit = Number(vehicle.securitydeposit ?? vehicle.securityDeposit ?? 0);
 
-      <form onSubmit={submit} className="grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
-        <aside className="h-fit overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex h-44 items-center justify-center bg-gradient-to-br from-slate-100 via-orange-50 to-orange-100 text-[#E85D00]"><CarFront size={72} strokeWidth={1.3} /></div>
-          <div className="p-6">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#E85D00]">{vehicle.category || 'Available vehicle'}</p>
-            <h2 className="mt-1 text-xl font-extrabold text-slate-900">{vehicleName}</h2>
-            <p className="mt-2 flex items-center gap-1 text-sm text-slate-500"><MapPin size={15} />{vehicle.city || vehicle.location || 'Pickup location to confirm'}</p>
-            <div className="mt-5 border-t border-slate-100 pt-4">
-              <p className="text-xs text-slate-500">Estimated rental total</p>
-              <p className="mt-1 text-3xl font-black text-slate-900">{currency(estimate)}</p>
-              <p className="mt-1 text-xs text-slate-500">Final amount is calculated by the server from the vehicle rate and rental duration.</p>
+  return <div className="mx-auto max-w-7xl">
+    {back}
+    <h1 className="text-3xl font-extrabold sm:text-4xl">Complete your booking</h1>
+    <ol aria-label="Checkout progress" className={`mb-7 mt-6 grid gap-1 sm:gap-3 ${requiresKyc ? 'grid-cols-5' : 'grid-cols-4'}`}>
+      {steps.map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined} className="flex min-w-0 flex-col items-center gap-2 text-center text-xs text-slate-600 sm:flex-row sm:text-left sm:text-sm">
+        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full border font-bold ${index < step ? 'border-green-600 bg-green-600 text-white' : index === step ? 'border-orange-600 bg-orange-600 text-white' : 'border-slate-200'}`}>{index < step ? <Check size={16} aria-label="Completed" /> : index + 1}</span>
+        <span className={step === index ? 'font-bold text-slate-900' : ''}>{label}</span>
+        {index < steps.length - 1 && <span aria-hidden="true" className="hidden flex-1 border-t border-slate-200 xl:block" />}
+      </li>)}
+    </ol>
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(270px,1fr)]">
+      <section className={rentalCard}>
+        {currentStep === kycStep && <CustomerKyc embedded onCompletionChange={setKycComplete} />}
+        <form onSubmit={advance}>
+          {step === 0 && <>
+            <h2 className="text-lg font-bold">Booking schedule</h2>
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <label className="text-sm font-semibold">Pickup date & time<input className={field} required type="datetime-local" min={localDateTime(new Date())} value={pickupDate} onChange={(event) => setPickupDate(event.target.value)} /></label>
+              <label className="text-sm font-semibold">Return date & time<input className={field} required type="datetime-local" min={pickupDate} value={returnDate} onChange={(event) => setReturnDate(event.target.value)} /></label>
+              <label className="text-sm font-semibold">Pickup location<input className={field} required maxLength={200} value={pickupLocation} onChange={(event) => setPickupLocation(event.target.value)} /></label>
+              <label className="text-sm font-semibold">Return location<input className={field} required maxLength={200} value={returnLocation} onChange={(event) => setReturnLocation(event.target.value)} /></label>
             </div>
+          </>}
+          {step === 1 && <>
+            <h2 className="text-lg font-bold">{mode === SELF_DRIVE ? 'Driver details (you)' : 'Passenger details'}</h2>
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <label className="text-sm font-semibold">Full name<input readOnly className={field} value={profile.fullName || ''} /></label>
+              <label className="text-sm font-semibold">Phone<input readOnly className={field} value={profile.phone || ''} placeholder="Add a phone number in your profile" /></label>
+            </div>
+            <p className="mt-4 text-sm text-slate-600">These details come from your <Link to="/customer/profile" target="_blank" rel="noopener" className="font-semibold text-orange-700 underline">customer profile (opens in a new tab)</Link>. <button type="button" onClick={async () => {
+              try {
+                const { data } = await customerApi.profile();
+                setProfile(data);
+                setError('');
+              } catch {
+                setError('Could not refresh your profile details.');
+              }
+            }} className="font-semibold text-orange-700 underline">Refresh details</button></p>
+          </>}
+          {currentStep === termsStep && <>
+            <h2 className="text-lg font-bold">Rental terms</h2>
+            <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-600">
+              <li>Rental is billed per day or part of a day.</li>
+              <li>Your booking is subject to availability and approval before payment.</li>
+              <li>You can cancel pending or confirmed unpaid bookings from My Bookings if there is no open payment order.</li>
+              <li>Contact Support for cancellations with an open payment order or to request a refund for a paid booking.</li>
+            </ul>
+            <label className="mt-5 flex items-start gap-2 text-sm font-semibold"><input required type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 accent-orange-600" />I agree to the rental terms and cancellation policy.</label>
+          </>}
+          {currentStep === paymentStep && <>
+            <h2 className="text-lg font-bold">Payment</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-600">Send your booking request to the Fleet Manager. Once the booking is approved for payment, open My Bookings to pay securely through Razorpay.</p>
+            <dl className="mt-5 space-y-3 text-sm">
+              <div><dt className="font-semibold">Pickup</dt><dd>{new Date(pickupDate).toLocaleString()} · {pickupLocation}</dd></div>
+              <div><dt className="font-semibold">Return</dt><dd>{new Date(returnDate).toLocaleString()} · {returnLocation}</dd></div>
+            </dl>
+          </>}
+          {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+          <div className="mt-6 flex justify-between gap-3 border-t border-slate-200 pt-5">
+            <button type="button" className={backButton} disabled={step === 0 || submitting} onClick={() => changeStep(step - 1)}>Back</button>
+            <button type="submit" className={rentalButton} disabled={submitting || (currentStep === kycStep && !kycComplete) || (currentStep === termsStep && !accepted)}>{submitting ? 'Sending request…' : currentStep === paymentStep ? 'Send booking request' : 'Continue'}</button>
           </div>
-        </aside>
-
-        <section className="space-y-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-          <div className="flex items-start gap-3 rounded-2xl bg-orange-50 p-4 text-sm text-orange-900">
-            <ShieldCheck size={19} className="mt-0.5 shrink-0" />
-            <p>Have your driving licence available. If identity verification is required, submit it from <Link to="/customer/kyc" className="font-bold underline">KYC Verification</Link>.</p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-sm font-semibold text-slate-700">Pickup date and time
-              <span className="mt-2 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5"><CalendarDays size={16} className="text-slate-400" /><input required type="datetime-local" min={minimumPickupDate} value={pickupDate} onChange={(event) => setPickupDate(event.target.value)} className="w-full font-normal outline-none" /></span>
-            </label>
-            <label className="text-sm font-semibold text-slate-700">Return date and time
-              <span className="mt-2 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5"><CalendarDays size={16} className="text-slate-400" /><input required type="datetime-local" min={pickupDate} value={returnDate} onChange={(event) => setReturnDate(event.target.value)} className="w-full font-normal outline-none" /></span>
-            </label>
-            <label className="text-sm font-semibold text-slate-700">Pickup location
-              <input required maxLength={200} value={pickupLocation} onChange={(event) => setPickupLocation(event.target.value)} placeholder="Enter pickup location" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal outline-none focus:border-[#FF6B00]" />
-            </label>
-            <label className="text-sm font-semibold text-slate-700">Return location
-              <input required maxLength={200} value={returnLocation} onChange={(event) => setReturnLocation(event.target.value)} placeholder="Enter return location" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal outline-none focus:border-[#FF6B00]" />
-            </label>
-            <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Booking type
-              <select value={bookingType} onChange={(event) => setBookingType(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-[#FF6B00]">
-                <option value="WITHOUT_DRIVER">Self drive</option>
-                <option value="WITH_DRIVER">With driver</option>
-              </select>
-            </label>
-          </div>
-          <button type="submit" disabled={submitting || estimate <= 0} className="w-full rounded-xl bg-[#FF6B00] px-5 py-3.5 text-sm font-bold text-white transition hover:bg-[#E85D00] disabled:cursor-not-allowed disabled:opacity-60">
-            {submitting ? 'Sending booking request…' : 'Request this booking'}
-          </button>
-        </section>
-      </form>
+        </form>
+      </section>
+      <aside className={rentalCard}>
+        <RentalVehiclePhoto vehicle={vehicle} className="h-52" />
+        <h2 className="mt-4 text-lg font-bold">{vehicleName(vehicle)}</h2>
+        <p className="text-sm text-slate-600">{modes[mode]} · {days} {days === 1 ? 'day' : 'days'}</p>
+        <dl className="mt-4 space-y-2 border-t border-slate-200 pt-4 text-sm">
+          <div className="flex justify-between gap-3"><dt className="text-slate-600">Rent ({rentalMoney(rate)} × {days})</dt><dd>{rentalMoney(rate * days)}</dd></div>
+          {deposit > 0 && <div className="flex justify-between gap-3 text-slate-600"><dt>Security deposit listed separately</dt><dd>{rentalMoney(deposit)}</dd></div>}
+          <div className="flex justify-between gap-3 border-t border-slate-200 pt-3 font-bold"><dt>Estimated total (rent + security deposit)</dt><dd>{rentalMoney(rate * days + deposit)}</dd></div>
+        </dl>
+      </aside>
     </div>
-  );
+  </div>;
+}
+
+function scheduleDate(value) {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T09:00` : null;
+}
+
+export default function Booking() {
+  const { vehicleId } = useParams();
+  const [params] = useSearchParams();
+  const mode = params.get('mode');
+  const initialPickup = scheduleDate(params.get('pickupDate'));
+  const initialReturn = scheduleDate(params.get('returnDate'));
+  return <Checkout key={`${vehicleId}/${params}`} vehicleId={vehicleId} initialMode={mode} initialPickup={initialPickup} initialReturn={initialReturn} />;
 }

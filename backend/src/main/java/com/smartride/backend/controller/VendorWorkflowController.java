@@ -186,6 +186,17 @@ public class VendorWorkflowController {
         return operations.payments(authentication.getName());
     }
 
+    @PutMapping("/bookings/{id}/pickup")
+    public Map<String, Object> recordPickup(Authentication authentication, @PathVariable long id) {
+        return operations.recordHandover(authentication.getName(), id, false);
+    }
+
+    @PutMapping("/bookings/{id}/return")
+    public Map<String, Object> recordReturn(Authentication authentication, @PathVariable long id) {
+        return operations.recordHandover(authentication.getName(), id, true);
+    }
+
+
     @GetMapping("/notifications")
     public Map<String, Object> notifications(Authentication authentication) {
         return service.notifications(authentication.getName());

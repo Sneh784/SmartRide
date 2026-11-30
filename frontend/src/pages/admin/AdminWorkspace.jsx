@@ -4,7 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { adminApi } from '../../api/adminApi';
 import PasswordInput from '../../components/ui/PasswordInput';
 
-const read = (row, key) => row?.[key] ?? row?.[key.toLowerCase()] ?? row?.[key.replace(/[A-Z]/g,(c)=>`_${c.toLowerCase()}`)];
+const read = (row, key) => row?.[key] ?? row?.[key.toLowerCase()] ?? row?.[key.toUpperCase()] ?? row?.[key.replace(/[A-Z]/g,(c)=>`_${c.toLowerCase()}`)];
 const cash = (value) => new Intl.NumberFormat(undefined,{style:'currency',currency:'INR',maximumFractionDigits:0}).format(Number(value)||0);
 const when = (value) => value ? new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(value)) : '—';
 
@@ -66,39 +66,26 @@ function PendingVendorRequests() {
   );
 }
 
-function AdminDashboardPage(){const[period,setPeriod]=useState('month');const{data,loading,error,reload}=useLoad(()=>adminApi.dashboard(period),[period]);if(loading)return <Loading/>;const stats=read(data,'statistics')||{};const cards=[['Total customers',read(stats,'customers'),Users],['Total vendors',read(stats,'vendors'),ShieldCheck],['Total drivers',read(stats,'drivers'),CarFront],['Fleet managers',read(stats,'fleet_managers'),Users],['Total vehicles',read(stats,'vehicles'),CarFront],['Pending approvals',read(stats,'pending_approvals'),FileCheck2],['Total bookings',read(stats,'bookings'),CalendarDays],['Recorded revenue',cash(read(stats,'revenue')),CreditCard]];const bookingStats=[['Pending',read(stats,'pending_bookings')],['Active',read(stats,'active_bookings')],['Completed',read(stats,'completed_bookings')],['Cancelled',read(stats,'cancelled_bookings')]];return <><Heading title="Admin dashboard" subtitle="Live overview from SmartRide accounts, bookings and payment records."><select value={period} onChange={e=>setPeriod(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select></Heading><Banner error={error} onRetry={reload}/><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{cards.map(([label,value,Icon])=><article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><p className="text-sm text-slate-500">{label}</p><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#D95400]"><Icon size={20}/></span></div><p className="mt-4 text-2xl font-extrabold">{value??0}</p></article>)}</div><div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_.9fr]"><RevenueChart items={read(data,'revenue')}/><section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Booking analytics</h2><div className="space-y-3">{bookingStats.map(([label,value])=><div key={label} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3"><span className="text-sm text-slate-600">{label} bookings</span><span className="font-extrabold">{value??0}</span></div>)}</div></section></div><section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Recent activity</h2>{read(data,'activities')?.length?<div className="divide-y divide-slate-100">{read(data,'activities').map((item,index)=><div key={`${read(item,'type')}-${index}`} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{read(item,'title')}</p><p className="text-xs text-slate-500">{read(item,'description')}</p></div><div className="flex items-center gap-3"><Status value={read(item,'type')}/><span className="text-xs text-slate-400">{when(read(item,'occurred_at'))}</span></div></div>)}</div>:<Empty label="No recent account, booking or payment activity."/>}</section></>;}
+function AdminDashboardPage(){const[period,setPeriod]=useState('month');const{data,loading,error,reload}=useLoad(()=>adminApi.dashboard(period),[period]);if(loading)return <Loading/>;if(error)return <><Heading title="Admin dashboard"/><Banner error={error} onRetry={reload}/></>;const stats=read(data,'statistics')||{};const cards=[['Total customers',read(stats,'customers'),Users,'/admin/customers'],['Total vendors',read(stats,'vendors'),ShieldCheck,'/admin/vendors'],['Total drivers',read(stats,'drivers'),CarFront,'/admin/drivers'],['Fleet managers',read(stats,'fleet_managers'),Users,'/admin/fleet-managers'],['Total vehicles',read(stats,'vehicles'),CarFront,'/admin/vehicles'],['Pending approvals',read(stats,'pending_approvals'),FileCheck2],['Total bookings',read(stats,'bookings'),CalendarDays,'/admin/bookings'],['Recorded revenue',cash(read(stats,'revenue')),CreditCard],['Payments',read(stats,'payments'),CreditCard,'/admin/payments'],['Uploaded customer documents',read(stats,'uploaded_kyc'),FileCheck2,'/admin/kyc'],['Open support tickets',read(stats,'open_support'),CircleAlert,'/admin/support'],['Unread notifications',read(data,'unreadNotifications'),Activity,'/admin/notifications']];const bookingStats=[['Pending',read(stats,'pending_bookings')],['Confirmed',read(stats,'confirmed_bookings')],['Rejected',read(stats,'rejected_bookings')],['Active',read(stats,'active_bookings')],['Completed',read(stats,'completed_bookings')],['Cancelled',read(stats,'cancelled_bookings')]];return <><Heading title="Admin dashboard" subtitle="Live overview from SmartRide accounts, bookings and payment records."><div className="flex flex-wrap gap-2"><button type="button" onClick={reload} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50">Refresh data</button><select aria-label="Revenue interval" value={period} onChange={e=>setPeriod(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select></div></Heading><Banner error={error} onRetry={reload}/><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{cards.map(([label,value,Icon,to])=><article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><p className="text-sm text-slate-500">{label}</p><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#D95400]"><Icon size={20}/></span></div><p className="mt-4 text-2xl font-extrabold">{value??'?'}</p>{to&&<Link to={to} className="mt-3 inline-block text-sm font-semibold text-orange-700 hover:underline">View {label.toLowerCase()}</Link>}</article>)}</div><div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_.9fr]"><RevenueChart items={read(data,'revenue')}/><section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Booking analytics</h2><div className="space-y-3">{bookingStats.map(([label,value])=><div key={label} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3"><span className="text-sm text-slate-600">{label} bookings</span><span className="font-extrabold">{value??'?'}</span></div>)}</div></section></div><section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Recent activity</h2>{read(data,'activities')?.length?<div className="divide-y divide-slate-100">{read(data,'activities').map((item,index)=><div key={`${read(item,'type')}-${index}`} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold">{read(item,'title')}</p><p className="text-xs text-slate-500">{read(item,'description')}</p></div><div className="flex items-center gap-3"><Status value={read(item,'type')}/><span className="text-xs text-slate-400">{when(read(item,'occurred_at'))}</span></div></div>)}</div>:<Empty label="No recent account, booking or payment activity."/>}</section></>;}
 
 function AdminUserManagement({role,title}){const[search,setSearch]=useState('');const[status,setStatus]=useState('');const{data,loading,error,reload}=useLoad(()=>adminApi.users(role,{search,status}),[role,search,status]);const[reject,setReject]=useState(null);const[actionError,setActionError]=useState('');const[message,setMessage]=useState('');const act=async(row,next,reason)=>{try{const {data:result}=await adminApi.setUserStatus(role,read(row,'id'),{status:next,reason});setReject(null);setActionError('');if(role==='drivers'&&next==='APPROVED'){setMessage(result.emailStatus==='SENT'?'Driver approved successfully. Approval email notification processed.':'Driver approved successfully, but approval email delivery failed. Use the retry action after correcting email configuration.');}else{setMessage('Account status updated.');}await reload();}catch(e){setActionError(e?.response?.data?.detail||'Could not update account status.');}};const retry=async(row)=>{try{const {data:result}=await adminApi.retryApprovalEmail('drivers',read(row,'id'));setMessage(result.emailStatus==='SENT'?'Driver approval email notification processed.':'Driver approval succeeded, but email delivery failed again.');setActionError('');await reload();}catch(e){setActionError(e?.response?.data?.detail||'Could not retry the approval email.');}};const roleStatuses=role==='customers'?['ACTIVE','SUSPENDED']:['PENDING','APPROVED','REJECTED','SUSPENDED'];const actions=(row)=>{const current=String(read(row,'status')||'').toUpperCase();const approve=role==='customers'?'ACTIVE':'APPROVED';const canApprove=current==='PENDING'||(role!=='drivers'&&(current==='REJECTED'||current==='SUSPENDED'));return <div className="flex min-w-48 flex-wrap gap-2">{canApprove&&<button onClick={()=>act(row,approve)} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">{current==='PENDING'?'Approve':'Activate'}</button>}{current==='PENDING'&&<button onClick={()=>setReject(row)} className="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700">Reject</button>}{(current==='APPROVED'||current==='ACTIVE')&&<button onClick={()=>act(row,'SUSPENDED')} className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700">Suspend</button>}{role==='drivers'&&read(row,'approval_email_status')==='FAILED'&&<button onClick={()=>retry(row)} className="rounded-lg bg-orange-50 px-2.5 py-1.5 text-xs font-bold text-[#B54700]">Retry approval email</button>}</div>;};const columns=[["id","ID"],["name","Name"],["email","Email"],["phone","Phone"],["status","Status"],["created_at","Created"]];if(role==='drivers')columns.push(["approval_email_status","Approval email"]);return <><Heading title={title} subtitle="Review account details and apply audited status changes."><SearchFilter search={search} setSearch={setSearch} status={status} setStatus={setStatus} statuses={roleStatuses}/></Heading><Banner error={error||actionError} onRetry={reload}/>{message&&<p role="status" className={`mb-4 rounded-xl p-3 text-sm font-semibold ${message.includes('failed')?'bg-amber-50 text-amber-800':'bg-emerald-50 text-emerald-800'}`}>{message}</p>}{loading?<Loading/>:<Table rows={data||[]} columns={columns} renderActions={actions}/ >}{reject&&<ReasonModal item={read(reject,'name')||'account'} onClose={()=>setReject(null)} onConfirm={(reason)=>act(reject,'REJECTED',reason)}/>}</>;}
 
-function AdminVehicles(){const[search,setSearch]=useState('');const[status,setStatus]=useState('');const{data,loading,error,reload}=useLoad(()=>adminApi.vehicles({search,status}),[search,status]);const[reject,setReject]=useState(null);const[actionError,setActionError]=useState('');const act=async(row,next,reason)=>{try{await adminApi.setVehicleStatus(read(row,'id'),{status:next,reason});setReject(null);setActionError('');await reload();}catch(e){setActionError(e?.response?.data?.detail||'Could not update vehicle.');}};const actions=(row)=>{const s=String(read(row,'approval_status')||'PENDING').toUpperCase();return <div className="flex min-w-44 flex-wrap gap-2">{s!=='APPROVED'&&<button onClick={()=>act(row,'APPROVED')} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">Approve / activate</button>}{s==='PENDING'&&<button onClick={()=>setReject(row)} className="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700">Reject</button>}{s==='APPROVED'&&<button onClick={()=>act(row,'SUSPENDED')} className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-bold">Suspend</button>}</div>;};return <><Heading title="Vehicle Management" subtitle="Only approved and available listings are included in customer browsing."><SearchFilter search={search} setSearch={setSearch} status={status} setStatus={setStatus} statuses={['PENDING','APPROVED','REJECTED','SUSPENDED']}/></Heading><Banner error={error||actionError} onRetry={reload}/>{loading?<Loading/>:<Table rows={data||[]} columns={[["id","ID"],["title","Vehicle"],["brand","Brand"],["category","Category"],["city","City"],["daily_rate","Daily rate"],["approval_status","Approval"],["availability_status","Availability"]]} renderActions={actions}/ >}{reject&&<ReasonModal item={read(reject,'title')||'vehicle'} onClose={()=>setReject(null)} onConfirm={(reason)=>act(reject,'REJECTED',reason)}/>}</>;}
 
 function AdminBookings(){const[search,setSearch]=useState('');const[status,setStatus]=useState('');const{data,loading,error,reload}=useLoad(()=>adminApi.bookings({search,status}),[search,status]);return <><Heading title="Booking Management" subtitle="Search and review bookings without bypassing booking or payment workflows."><SearchFilter search={search} setSearch={setSearch} status={status} setStatus={setStatus} statuses={['PENDING','CONFIRMED','ACTIVE','IN_PROGRESS','COMPLETED','CANCELLED']}/></Heading><Banner error={error} onRetry={reload}/>{loading?<Loading/>:<Table rows={data||[]} columns={[["id","Booking ID"],["customer_name","Customer"],["customer_email","Email"],["vehicle_name","Vehicle"],["booking_type","Type"],["pickup_date","Pickup"],["return_date","Return"],["amount","Amount"],["status","Status"]]}/>}</>;}
 
 function AdminPayments(){const[search,setSearch]=useState('');const[status,setStatus]=useState('');const{data,loading,error,reload}=useLoad(()=>adminApi.payments({search,status}),[search,status]);return <><Heading title="Payment Management" subtitle="Read-only payment records. Successful status comes from the recorded payment verification, never an admin toggle."><SearchFilter search={search} setSearch={setSearch} status={status} setStatus={setStatus} statuses={['PENDING','SUCCESS','SUCCEEDED','COMPLETED','FAILED','REFUNDED']}/></Heading><Banner error={error} onRetry={reload}/>{loading?<Loading/>:<Table rows={data||[]} columns={[["transaction_id","Transaction"],["booking_id","Booking"],["customer_name","Customer"],["customer_email","Email"],["amount","Amount"],["currency","Currency"],["provider","Method"],["payment_id","Payment reference"],["status","Status"],["payment_date","Date"]]}/>}</>;}
 
 function AdminKyc() {
-  const [status, setStatus] = useState('PENDING');
-  const { data, loading, error, reload } = useLoad(() => adminApi.kyc({ status }), [status]);
-  const [reject, setReject] = useState(null);
+  const { data, loading, error, reload } = useLoad(adminApi.kyc);
   const [actionError, setActionError] = useState('');
 
-  const act = async (row, next, reason) => {
-    try {
-      await adminApi.setKycStatus(read(row, 'id'), { status: next, reason });
-      setReject(null);
-      setActionError('');
-      await reload();
-    } catch (requestError) {
-      setActionError(requestError?.response?.data?.detail || 'Could not update verification.');
-    }
-  };
   const downloadDocument = async (row) => {
     try {
-      const { data: file } = await adminApi.kycDocument(read(row, 'id'));
+      const { data: file } = await adminApi.kycDocument(read(row, 'customer_id'), read(row, 'document_category'));
       const url = URL.createObjectURL(file);
       const link = document.createElement('a');
       link.href = url;
-      link.download = read(row, 'document_original_name') || `customer-${read(row, 'id')}-kyc-document`;
+      link.download = read(row, 'document_original_name') || `customer-${read(row, 'customer_id')}-kyc-document`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -107,34 +94,22 @@ function AdminKyc() {
       setActionError(requestError?.response?.data?.message || 'Could not download the KYC document.');
     }
   };
-  const actions = (row) => (
-    <div className="flex flex-wrap gap-2">
-      {read(row, 'has_document') && <button onClick={() => downloadDocument(row)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700"><ArrowDownToLine size={14} />Document</button>}
-      {read(row, 'status') === 'PENDING' ? <>
-        <button onClick={() => act(row, 'VERIFIED')} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">Verify</button>
-        <button onClick={() => setReject(row)} className="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700">Reject</button>
-      </> : <span className="self-center text-xs text-slate-400">Reviewed</span>}
-    </div>
+  const actions = (row) => read(row, 'has_document') && (
+    <button onClick={() => downloadDocument(row)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700"><ArrowDownToLine size={14} />Download</button>
   );
   return <>
-    <Heading title="KYC Verification" subtitle="Private identity documents are available only to authorized administrators.">
-      <select value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
-        <option value="">All statuses</option>{['PENDING', 'VERIFIED', 'REJECTED'].map((value) => <option key={value}>{value}</option>)}
-      </select>
-    </Heading>
+    <Heading title="Customer KYC Documents" subtitle="Uploaded documents are available for reference. This page is read-only." />
     <Banner error={error || actionError} onRetry={reload} />
     {loading ? <Loading /> : <Table rows={data || []} columns={[
-      ['customer_name', 'Customer'], ['email', 'Email'], ['document_type', 'Document type'],
-      ['document_last_four', 'Last four'], ['submitted_at', 'Submitted'], ['status', 'Status'],
-      ['rejection_reason', 'Reason'],
+      ['customer_name', 'Customer'], ['email', 'Email'], ['document_category', 'Document'],
+      ['document_original_name', 'File'], ['submitted_at', 'Uploaded'], ['status', 'Status'],
     ]} renderActions={actions} />}
-    {reject && <ReasonModal item={read(reject, 'customer_name') || 'KYC submission'} onClose={() => setReject(null)} onConfirm={(reason) => act(reject, 'REJECTED', reason)} />}
   </>;
 }
 
 function AdminSupport(){const[status,setStatus]=useState('');const{data,loading,error,reload}=useLoad(()=>adminApi.support({status}),[status]);const[actionError,setActionError]=useState('');const update=async(row,next)=>{try{await adminApi.setSupportStatus(read(row,'id'),{status:next});setActionError('');await reload();}catch(e){setActionError(e?.response?.data?.detail||'Could not update ticket.');}};return <><Heading title="Complaints & Support" subtitle="Review customer support requests and update their workflow status."><select value={status} onChange={e=>setStatus(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"><option value="">All statuses</option>{['OPEN','IN_PROGRESS','RESOLVED','CLOSED'].map(s=><option key={s}>{s}</option>)}</select></Heading><Banner error={error||actionError} onRetry={reload}/>{loading?<Loading/>:<Table rows={data||[]} columns={[["id","Ticket"],["customer_name","Customer"],["email","Email"],["subject","Subject"],["message","Description"],["created_at","Created"],["status","Status"]]} renderActions={row=><select value={read(row,'status')} onChange={e=>update(row,e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">{['OPEN','IN_PROGRESS','RESOLVED','CLOSED'].map(s=><option key={s}>{s}</option>)}</select>}/>}</>;}
 
-function AdminNotifications(){const{data,loading,error,reload}=useLoad(adminApi.notifications);const mark=async(id)=>{await adminApi.markNotificationRead(id);reload();};if(loading)return <Loading/>;const items=read(data,'items')||[];return <><Heading title="Admin Notifications" subtitle={`${read(data,'unread')||0} unread platform events`}/><Banner error={error} onRetry={reload}/>{items.length?<div className="space-y-3">{items.map(item=><article key={read(item,'id')} className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex items-center gap-2"><h2 className="font-bold">{read(item,'title')}</h2><Status value={read(item,'is_read')?'READ':'UNREAD'}/></div><p className="mt-1 text-sm text-slate-600">{read(item,'message')}</p><p className="mt-2 text-xs text-slate-400">{read(item,'event_type')} · {when(read(item,'created_at'))}</p></div>{!read(item,'is_read')&&<button onClick={()=>mark(read(item,'id'))} className="rounded-lg px-3 py-2 text-xs font-bold text-[#D95400] hover:bg-orange-50">Mark as read</button>}</article>)}</div>:<Empty label="No admin notifications. New customer signups, KYC submissions and support requests appear here."/>}</>;}
+function AdminNotifications(){const{data,loading,error,reload}=useLoad(adminApi.notifications);const mark=async(id)=>{await adminApi.markNotificationRead(id);reload();};if(loading)return <Loading/>;const items=read(data,'items')||[];return <><Heading title="Admin Notifications" subtitle={`${read(data,'unread')||0} unread platform events`}/><Banner error={error} onRetry={reload}/>{items.length?<div className="space-y-3">{items.map(item=><article key={read(item,'id')} className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex items-center gap-2"><h2 className="font-bold">{read(item,'title')}</h2><Status value={read(item,'is_read')?'READ':'UNREAD'}/></div><p className="mt-1 text-sm text-slate-600">{read(item,'message')}</p><p className="mt-2 text-xs text-slate-400">{read(item,'event_type')} · {when(read(item,'created_at'))}</p></div>{!read(item,'is_read')&&<button onClick={()=>mark(read(item,'id'))} className="rounded-lg px-3 py-2 text-xs font-bold text-[#D95400] hover:bg-orange-50">Mark as read</button>}</article>)}</div>:<Empty label="No admin notifications. New customer signups and support requests appear here."/>}</>;}
 
 function AdminReports(){const[period,setPeriod]=useState('month');const{data,loading,error,reload}=useLoad(()=>adminApi.reports(period),[period]);if(loading)return <Loading/>;const rows=read(data,'revenue')||[];const csv=()=>{const text=['period,revenue,transactions',...rows.map(r=>`${read(r,'period')},${read(r,'revenue')},${read(r,'transactions')}`)].join('\n');const url=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='smartride-revenue-report.csv';a.click();URL.revokeObjectURL(url);};return <><Heading title="Reports & Analytics" subtitle="Revenue reports reflect successful payment records and current booking data."><div className="flex gap-2"><select value={period} onChange={e=>setPeriod(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">{[['day','Daily'],['week','Weekly'],['month','Monthly'],['year','Yearly']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select><button onClick={csv} className="inline-flex items-center gap-2 rounded-xl bg-[#172033] px-3 py-2 text-sm font-bold text-white"><ArrowDownToLine size={16}/>CSV</button><button onClick={()=>window.print()} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold">Print / PDF</button></div></Heading><Banner error={error} onRetry={reload}/><div className="grid gap-6 xl:grid-cols-[1.25fr_.75fr]"><RevenueChart items={rows}/><section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="mb-4 font-bold">Booking totals</h2><dl className="space-y-3">{[['All bookings','bookings'],['Pending','pending_bookings'],['Active','active_bookings'],['Completed','completed_bookings'],['Cancelled','cancelled_bookings']].map(([label,key])=><div key={key} className="flex justify-between border-b border-slate-100 pb-2 text-sm"><dt className="text-slate-500">{label}</dt><dd className="font-bold">{read(read(data,'statistics'),key)??0}</dd></div>)}</dl></section></div><div className="mt-6"><Table rows={rows} columns={[["period","Period"],["revenue","Revenue"],["transactions","Successful transactions"]]}/></div></>;}
 
@@ -210,6 +185,9 @@ function AdminVendorManagement({ statusFilter }) {
   const [detailError, setDetailError] = useState('');
   const [rejecting, setRejecting] = useState(false);
   const [confirmApproval, setConfirmApproval] = useState(false);
+  const [fleetScope, setFleetScope] = useState(null);
+  const [fleetManagerId, setFleetManagerId] = useState('');
+  const [fleetSaving, setFleetSaving] = useState(false);
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
   const pageSize = 10;
@@ -221,7 +199,41 @@ function AdminVendorManagement({ statusFilter }) {
   const rows = read(data, 'items') || [];
   const totalPages = read(data, 'totalPages') || 0;
 
+  const vendorEmail = read(detail, 'email');
+  const showFleet = Boolean(vendorEmail && read(detail, 'status') === 'APPROVED');
+  useEffect(() => {
+    if (!showFleet) return undefined;
+    let active = true;
+    adminApi.fleetManagerAccess().then(({ data: scope }) => {
+      if (!active) return;
+      const vendor = scope.vendors?.find((item) => read(item, 'email') === vendorEmail);
+      setFleetManagerId(String(read(vendor, 'fleetManagerId') || ''));
+      setFleetScope(vendor ? { vendorEmail, vendorId: read(vendor, 'id'), managers: scope.fleetManagers || [] }
+        : { vendorEmail, error: 'This vendor is unavailable for fleet setup.' });
+    }).catch((requestError) => {
+      if (active) setFleetScope({ vendorEmail, error: requestError?.response?.data?.message || 'Could not load Fleet Managers.' });
+    });
+    return () => { active = false; };
+  }, [showFleet, vendorEmail]);
+
+  const saveVendorFleet = async (event) => {
+    event.preventDefault();
+    const vendorId = fleetScope?.vendorId;
+    if (!fleetManagerId || !vendorId || fleetSaving) return;
+    setFleetSaving(true);
+    try {
+      const { data: result } = await adminApi.configureFleetVendor(fleetManagerId, vendorId);
+      setFleetScope((scope) => scope?.vendorId === vendorId ? { ...scope, message: 'Default saved. ' + result.vehiclesGranted + ' approved vehicles added.', error: '' } : scope);
+    } catch (requestError) {
+      setFleetScope((scope) => scope?.vendorId === vendorId ? { ...scope, message: '', error: requestError?.response?.data?.message || 'Could not save the vendor fleet.' } : scope);
+    } finally {
+      setFleetSaving(false);
+    }
+  };
+
   const openDetails = async (row) => {
+    setFleetScope(null);
+    setFleetManagerId('');
     setSelected(row);
     setDetail(null);
     setDetailError('');
@@ -305,6 +317,28 @@ function AdminVendorManagement({ statusFilter }) {
           <section><h3 className="font-bold">Personal information</h3><dl className="mt-2 space-y-2 text-sm">{[['Name',detail.fullName],['Email',detail.email],['Mobile',detail.mobileNumber],['Application date',when(detail.submittedAt)]].map(([label,value])=><div key={label}><dt className="text-slate-500">{label}</dt><dd className="font-medium">{value || '—'}</dd></div>)}</dl></section>
           <section><h3 className="font-bold">Business information</h3><dl className="mt-2 space-y-2 text-sm">{[['Business',detail.businessName],['Type',detail.businessType],['Email',detail.businessEmail],['Mobile',detail.businessMobile],['Address',detail.businessAddress],['City / State',`${detail.city || ''}, ${detail.state || ''}`],['Pincode',detail.pincode],['Registration number',detail.registrationNumber]].map(([label,value])=><div key={label}><dt className="text-slate-500">{label}</dt><dd className="font-medium">{value || '—'}</dd></div>)}</dl></section>
         </div>
+        {showFleet && <section className="mt-6 border-t border-slate-100 pt-5">
+          <h3 className="font-bold">Vendor fleet</h3>
+          <p className="mt-1 text-sm text-slate-600">Approved vehicles without a manager go to this fleet.</p>
+          {fleetScope?.vendorEmail !== vendorEmail ? <p className="mt-2 text-sm text-slate-500">Loading Fleet Managers...</p>
+            : <><Banner error={fleetScope.error} />
+              {fleetScope.message && <p role="status" className="mt-2 text-sm text-emerald-700">{fleetScope.message}</p>}
+              {fleetScope.managers && <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={saveVendorFleet}>
+                <label className="text-sm font-semibold">Default Fleet Manager
+                  <select className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2" value={fleetManagerId}
+                    onChange={(event) => setFleetManagerId(event.target.value)} disabled={fleetSaving} required>
+                    <option value="">Pending fleet assignment</option>
+                    {fleetScope.managers.map((manager) => <option key={read(manager, 'id')} value={read(manager, 'id')}>
+                      {read(manager, 'name')} ({read(manager, 'email')})
+                    </option>)}
+                  </select>
+                </label>
+                <button disabled={!fleetManagerId || fleetSaving} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">
+                  {fleetSaving ? 'Saving...' : 'Save default and sync'}
+                </button>
+              </form>}
+            </>}
+        </section>}
         <section className="mt-6 border-t border-slate-100 pt-5"><h3 className="font-bold">Private documents</h3>{detail.documents?.length ? <ul className="mt-2 divide-y divide-slate-100">{detail.documents.map((document) => <li key={document.id} className="flex items-center justify-between gap-3 py-3 text-sm"><span>{String(document.type).replaceAll('_', ' ')}</span><button onClick={() => viewDocument(document)} className="rounded-lg bg-orange-50 px-3 py-2 font-semibold text-[#B54700] hover:bg-orange-100">Download securely</button></li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No documents uploaded.</p>}</section>
         {detail.rejectionReason && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">Rejection reason: {detail.rejectionReason}</p>}
       </section>
@@ -315,4 +349,4 @@ function AdminVendorManagement({ statusFilter }) {
   </>;
 }
 
-export default function AdminWorkspace(){const path=useLocation().pathname;const role=path.endsWith('/vendors')?'vendors':path.endsWith('/drivers')?'drivers':path.endsWith('/customers')?'customers':path.endsWith('/fleet-managers')?'fleet_manager':'';const titles={vendors:'Vendor Management',drivers:'Driver Management',customers:'Customer Management',fleet_manager:'Fleet Manager Management'};if(path.endsWith('/dashboard'))return <><AdminDashboardPage/><PendingVendorRequests/></>;if(path.startsWith('/admin/vendors')){const segment=path.split('/')[3];const filters={pending:'PENDING',approved:'APPROVED',rejected:'REJECTED'};const filter=filters[segment]||'';return <AdminVendorManagement key={filter} statusFilter={filter}/>;}if(role)return <AdminUserManagement role={role} title={titles[role]}/>;if(path.endsWith('/vehicles'))return <AdminVehicles/>;if(path.endsWith('/bookings'))return <AdminBookings/>;if(path.endsWith('/payments'))return <AdminPayments/>;if(path.endsWith('/kyc'))return <AdminKyc/>;if(path.endsWith('/reports'))return <AdminReports/>;if(path.endsWith('/support'))return <AdminSupport/>;if(path.endsWith('/notifications'))return <AdminNotifications/>;if(path.endsWith('/settings'))return <AdminSettings/>;return <><AdminDashboardPage/><PendingVendorRequests/></>;}
+export default function AdminWorkspace(){const path=useLocation().pathname;const role=path.endsWith('/vendors')?'vendors':path.endsWith('/drivers')?'drivers':path.endsWith('/customers')?'customers':path.endsWith('/fleet-managers')?'fleet_manager':'';const titles={vendors:'Vendor Management',drivers:'Driver Management',customers:'Customer Management',fleet_manager:'Fleet Manager Management'};if(path.endsWith('/dashboard'))return <><AdminDashboardPage/><PendingVendorRequests/></>;if(path.startsWith('/admin/vendors')){const segment=path.split('/')[3];const filters={pending:'PENDING',approved:'APPROVED',rejected:'REJECTED'};const filter=filters[segment]||'';return <AdminVendorManagement key={filter} statusFilter={filter}/>;}if(role)return <AdminUserManagement role={role} title={titles[role]}/>;if(path.endsWith('/bookings'))return <AdminBookings/>;if(path.endsWith('/payments'))return <AdminPayments/>;if(path.endsWith('/kyc'))return <AdminKyc/>;if(path.endsWith('/reports'))return <AdminReports/>;if(path.endsWith('/support'))return <AdminSupport/>;if(path.endsWith('/notifications'))return <AdminNotifications/>;if(path.endsWith('/settings'))return <AdminSettings/>;return <><AdminDashboardPage/><PendingVendorRequests/></>;}

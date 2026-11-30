@@ -9,6 +9,10 @@ import com.smartride.backend.dto.CustomerSupportRequest;
 import com.smartride.backend.dto.CustomerBookingReviewRequest;
 import com.smartride.backend.service.CustomerPortalService;
 import jakarta.validation.Valid;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
@@ -110,12 +114,26 @@ public class CustomerPortalController {
         return customerPortalService.kyc(authentication.getName());
     }
 
+    @GetMapping("/kyc/{documentCategory}/document")
+    public ResponseEntity<Resource> kycDocument(Authentication authentication,
+                                                @PathVariable String documentCategory) {
+        CustomerPortalService.KycDocument document =
+                customerPortalService.customerKycDocument(authentication.getName(), documentCategory);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(document.contentType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(document.originalName()).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(new FileSystemResource(document.path()));
+    }
+
     @PostMapping(value = "/kyc", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Void> submitKyc(Authentication authentication,
-                                           @Valid @RequestPart("application") CustomerKycRequest request,
-                                           @RequestPart(value = "document", required = false) MultipartFile document) {
+                                           @RequestPart("application") CustomerKycRequest request,
+                                           @RequestPart("document") MultipartFile document) {
         customerPortalService.submitKyc(authentication.getName(), request, document);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().build();
     }
 
     @GetMapping("/notifications")

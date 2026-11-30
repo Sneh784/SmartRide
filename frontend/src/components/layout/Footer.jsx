@@ -6,8 +6,8 @@ const footerLinks = [
     heading: 'Explore',
     links: [
       { label: 'Browse vehicles', to: '/#popular-vehicles' },
-      { label: 'Self-drive rentals', to: '/vehicles' },
-      { label: 'Chauffeur rentals', to: '/vehicles' },
+      { label: 'Self-drive rentals', to: '/customer/vehicles' },
+      { label: 'Chauffeur rentals', to: '/customer/vehicles' },
       { label: 'Popular vehicles', to: '/#popular-vehicles' },
     ],
   },
@@ -81,7 +81,7 @@ export default function Footer() {
 
         <div className="mt-12 flex flex-col gap-3 border-t border-white/10 pt-6 text-center text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:text-left">
           <p>© 2026 SmartRide Technologies. All rights reserved.</p>
-          <Link to="/vehicles" className="font-semibold text-slate-400 transition-colors hover:text-[#ff8c42]">
+          <Link to="/customer/vehicles" className="font-semibold text-slate-400 transition-colors hover:text-[#ff8c42]">
             Ready to find your ride? Browse vehicles
           </Link>
         </div>

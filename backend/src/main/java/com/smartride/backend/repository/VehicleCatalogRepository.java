@@ -37,7 +37,7 @@ public class VehicleCatalogRepository {
                )
                AND NOT EXISTS (
                    SELECT 1 FROM fleet_vehicle_assignments current_assignment
-                   WHERE current_assignment.vehicle_id = vehicles.id
+                   WHERE current_assignment.vehicle_id = vehicles.id AND current_assignment.booking_id IS NULL
                      AND current_assignment.status IN ('PENDING', 'ASSIGNED', 'IN_PROGRESS')
                      AND current_assignment.start_at <= CURRENT_TIMESTAMP
                      AND (current_assignment.end_at IS NULL OR current_assignment.end_at > CURRENT_TIMESTAMP)
@@ -83,7 +83,7 @@ public class VehicleCatalogRepository {
                   ))
                   AND (CAST(? AS TIMESTAMP) IS NULL OR NOT EXISTS (
                       SELECT 1 FROM fleet_vehicle_assignments a
-                      WHERE a.vehicle_id = vehicles.id
+                      WHERE a.vehicle_id = vehicles.id AND a.booking_id IS NULL
                         AND a.status IN ('PENDING', 'ASSIGNED', 'IN_PROGRESS')
                         AND a.start_at < ? AND (a.end_at IS NULL OR a.end_at > ?)
                   ))

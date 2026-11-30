@@ -16,7 +16,7 @@ export default function BookingSuccess() {
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600"><CheckCircle2 size={36} /></div>
         <p className="mt-6 text-xs font-bold uppercase tracking-[.18em] text-emerald-700">Request sent</p>
         <h1 className="mt-2 text-3xl font-black text-slate-900">Your trip is taking shape</h1>
-        <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-slate-600">The vendor has received your booking request. You can pay securely after the vendor confirms availability.</p>
+        <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-slate-600">Your booking request has been submitted. You can pay securely from My Bookings after the booking is confirmed.</p>
         <div className="mx-auto mt-7 grid max-w-xl gap-4 rounded-2xl bg-slate-50 p-5 text-left sm:grid-cols-2">
           <div><p className="text-xs uppercase tracking-wider text-slate-500">Booking ID</p><p className="mt-1 font-bold text-slate-900">#{booking.id}</p></div>
           <div><p className="text-xs uppercase tracking-wider text-slate-500">Vehicle</p><p className="mt-1 font-bold text-slate-900">{booking.vehicleName}</p></div>

@@ -1,0 +1,39 @@
+body:has(.booking-requests) {
+  min-width: 0;
+}
+
+.booking-results {
+  container-type: inline-size;
+}
+
+.booking-table {
+  display: none;
+}
+
+.booking-row-actions,
+.booking-review-actions {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.booking-dialog {
+  width: calc(100% - 2rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+}
+
+@container (min-width: 42rem) {
+  .booking-table {
+    display: table;
+  }
+
+  .booking-cards {
+    display: none;
+  }
+}
+
+@container (min-width: 64rem) {
+  .booking-review-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

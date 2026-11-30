@@ -56,6 +56,7 @@ public class CustomerPaymentService {
         if (isPaid(paymentStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking is already paid");
         }
+        BookingKyc.requireDocumentsUploaded(jdbc, booking.get("booking_type"), customer.getId());
         BigDecimal bookingAmount = (BigDecimal) booking.get("amount");
         if (bookingAmount == null || bookingAmount.signum() <= 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking has an invalid payment amount");
@@ -119,7 +120,7 @@ public class CustomerPaymentService {
         try {
             payment = normalized(jdbc.queryForMap("""
                     SELECT p.id, p.status, p.payment_id, p.provider_order_id, b.id AS booking_id,
-                           b.customer_id, b.status AS booking_status
+                           b.customer_id, b.status AS booking_status, b.booking_type
                     FROM payments p
                     JOIN bookings b ON b.id = p.booking_id
                     WHERE p.booking_id = ? AND p.provider_order_id = ? AND p.provider = 'RAZORPAY'
@@ -140,6 +141,7 @@ public class CustomerPaymentService {
         if (!"CONFIRMED".equalsIgnoreCase(String.valueOf(payment.get("booking_status")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking is no longer payable");
         }
+        BookingKyc.requireDocumentsUploaded(jdbc, payment.get("booking_type"), customer.getId());
 
         jdbc.update("""
                 UPDATE payments SET payment_id = ?, status = 'SUCCESS'
@@ -156,7 +158,7 @@ public class CustomerPaymentService {
     private Map<String, Object> bookingForUpdate(long bookingId, long customerId) {
         try {
             return normalized(jdbc.queryForMap("""
-                    SELECT id, customer_id, status, payment_status, amount
+                    SELECT id, customer_id, status, payment_status, amount, booking_type
                     FROM bookings WHERE id = ? AND customer_id = ?
                     FOR UPDATE
                     """, bookingId, customerId));

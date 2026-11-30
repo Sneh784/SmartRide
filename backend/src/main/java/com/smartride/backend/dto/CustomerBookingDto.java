@@ -17,5 +17,10 @@ public record CustomerBookingDto(
         String returnLocation,
         LocalDateTime bookingDate,
         boolean paymentOrderOpen,
-        boolean reviewed
+        boolean reviewed,
+        String registrationNumber,
+        String driverName,
+        String driverPhone,
+        String driverAssignmentStatus,
+        boolean driverPhotoAvailable
 ) {}

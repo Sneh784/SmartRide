@@ -13,6 +13,7 @@ export default function AppShell({ children }) {
     || driverWorkspacePaths.some((path) => pathname === path || pathname.startsWith(`${path}/`));
   if (pathname === '/customer' || pathname.startsWith('/customer/') || pathname === '/admin' || pathname.startsWith('/admin/')
     || pathname === '/vendor' || pathname.startsWith('/vendor/dashboard') || pathname.startsWith('/vendor/vehicles')
+    || (pathname.startsWith('/driver/') && !['/driver/login', '/driver/register'].includes(pathname))
     || pathname === '/fleet-manager' || pathname.startsWith('/fleet-manager/')
     || pathname === '/driver' || isDriverWorkspace
     || pathname.startsWith('/vendor/vehicle-approval') || pathname.startsWith('/vendor/bookings')

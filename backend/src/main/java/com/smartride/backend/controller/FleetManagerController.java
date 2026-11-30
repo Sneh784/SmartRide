@@ -7,10 +7,21 @@ import com.smartride.backend.dto.FleetPasswordChangeRequest;
 import com.smartride.backend.dto.FleetPreferencesRequest;
 import com.smartride.backend.dto.FleetProfileRequest;
 import com.smartride.backend.dto.FleetStatusRequest;
-import com.smartride.backend.dto.FleetTripAssignmentRequest;
+import com.smartride.backend.service.DriverApplicationService;
 import com.smartride.backend.service.FleetManagerOperationsService;
+import com.smartride.backend.service.VendorDocumentStorage;
+import com.smartride.backend.service.VendorOperationsService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -23,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -31,9 +43,17 @@ import java.util.Map;
 @RequestMapping("/api/fleet-manager")
 public class FleetManagerController {
     private final FleetManagerOperationsService service;
+    private final DriverApplicationService driverApplications;
 
-    public FleetManagerController(FleetManagerOperationsService service) {
+    private final VendorOperationsService vehicles;
+    private final VendorDocumentStorage vehicleStorage;
+
+    public FleetManagerController(FleetManagerOperationsService service, DriverApplicationService driverApplications,
+                                  VendorOperationsService vehicles, VendorDocumentStorage vehicleStorage) {
         this.service = service;
+        this.driverApplications = driverApplications;
+        this.vehicles = vehicles;
+        this.vehicleStorage = vehicleStorage;
     }
 
     @GetMapping("/dashboard/summary")
@@ -41,17 +61,107 @@ public class FleetManagerController {
         return service.dashboard(authentication.getName());
     }
 
+    @GetMapping("/bookings/confirmed")
+    public List<Map<String, Object>> confirmedBookings(Authentication authentication) {
+        return service.confirmedBookings(authentication.getName());
+    }
+
+    @GetMapping("/bookings/requests")
+    public List<Map<String, Object>> bookingRequests(Authentication authentication,
+                                                     @RequestParam(defaultValue = "") String status,
+                                                     @RequestParam(defaultValue = "") String search,
+                                                     @RequestParam(required = false) LocalDate pickupFrom,
+                                                     @RequestParam(required = false) LocalDate pickupTo,
+                                                     @RequestParam(required = false) Long bookingId) {
+        return service.bookingRequests(authentication.getName(), status, search, pickupFrom, pickupTo, bookingId);
+    }
+
+    @GetMapping("/bookings/{id}/customer-documents")
+    public List<Map<String, Object>> bookingCustomerDocuments(Authentication authentication,
+                                                               @PathVariable long id) {
+        return service.bookingCustomerDocuments(authentication.getName(), id);
+    }
+
+    @GetMapping("/bookings/{id}/customer-documents/{documentCategory}/view")
+    public ResponseEntity<Resource> viewBookingCustomerDocument(Authentication authentication,
+                                                                 @PathVariable long id,
+                                                                 @PathVariable String documentCategory) {
+        return bookingCustomerDocumentResponse(
+                service.bookingCustomerDocument(authentication.getName(), id, documentCategory), false);
+    }
+
+    @GetMapping("/bookings/{id}/customer-documents/{documentCategory}/download")
+    public ResponseEntity<Resource> downloadBookingCustomerDocument(Authentication authentication,
+                                                                     @PathVariable long id,
+                                                                     @PathVariable String documentCategory) {
+        return bookingCustomerDocumentResponse(
+                service.bookingCustomerDocument(authentication.getName(), id, documentCategory), true);
+    }
+
+    @PostMapping("/bookings/{id}/review")
+    public Map<String, Object> reviewBooking(Authentication authentication, @PathVariable long id,
+                                             @Valid @RequestBody BookingReviewRequest request) {
+        return service.reviewBookingRequest(authentication.getName(), id, request.decision(), request.reason());
+    }
+
+    public record BookingReviewRequest(@NotBlank String decision, @Size(max = 1000) String reason) {}
+
+    @GetMapping("/bookings/{id}/eligible-drivers")
+    public List<Map<String, Object>> eligibleDrivers(Authentication authentication, @PathVariable long id) {
+        return service.eligibleBookingDrivers(authentication.getName(), id);
+    }
+
+    @PostMapping("/bookings/{id}/assign-driver")
+    public Map<String, Object> assignDriver(Authentication authentication, @PathVariable long id,
+                                            @Valid @RequestBody BookingDriverRequest request) {
+        return service.assignBookingDriver(authentication.getName(), id, request.driverId());
+    }
+
+    public record BookingDriverRequest(@NotNull @Positive Long driverId) {}
+
     @GetMapping("/vehicles")
     public List<Map<String, Object>> vehicles(Authentication authentication,
                                               @RequestParam(defaultValue = "") String status,
-                                              @RequestParam(defaultValue = "") String search) {
-        return service.vehicles(authentication.getName(), status, search);
+                                              @RequestParam(defaultValue = "") String search,
+                                              @RequestParam(defaultValue = "") String category) {
+        return service.vehicles(authentication.getName(), status, search, category, null, null);
+    }
+
+    @GetMapping("/vehicles/catalog")
+    public Map<String, Object> vehicleCatalog(Authentication authentication,
+                                              @RequestParam(defaultValue = "") String status,
+                                              @RequestParam(defaultValue = "") String search,
+                                              @RequestParam(defaultValue = "") String category,
+                                              @RequestParam(defaultValue = "0") int page,
+                                              @RequestParam(defaultValue = "15") int size) {
+        return service.vehicleCatalog(authentication.getName(), status, search, category, page, size);
+    }
+
+    @GetMapping("/vehicles/{id}")
+    public Map<String, Object> vehicleDetails(Authentication authentication, @PathVariable long id) {
+        return service.vehicleDetails(authentication.getName(), id);
+    }
+
+    @GetMapping("/vehicles/catalog/{id}/media")
+    public List<Map<String, Object>> vehicleMedia(Authentication authentication, @PathVariable long id) {
+        service.vehicleDetails(authentication.getName(), id);
+        return vehicles.adminVehicleMedia(id);
+    }
+
+    @GetMapping("/vehicles/catalog/{id}/media/{mediaId}")
+    public ResponseEntity<?> vehicleMediaFile(Authentication authentication, @PathVariable long id, @PathVariable long mediaId) {
+        service.vehicleDetails(authentication.getName(), id);
+        return AdminVehicleController.serveFile(vehicles.adminVehicleMediaFile(id, mediaId), vehicleStorage);
     }
 
     @GetMapping("/vehicles/availability")
     public List<Map<String, Object>> availability(Authentication authentication,
-                                                  @RequestParam(defaultValue = "") String status) {
-        return service.vehicles(authentication.getName(), status, "");
+                                                  @RequestParam(defaultValue = "") String status,
+                                                  @RequestParam(defaultValue = "") String search,
+                                                  @RequestParam(defaultValue = "") String category,
+                                                  @RequestParam(required = false) LocalDate from,
+                                                  @RequestParam(required = false) LocalDate to) {
+        return service.vehicles(authentication.getName(), status, search, category, from, to);
     }
 
     @PutMapping("/vehicles/{id}/operational-status")
@@ -66,6 +176,38 @@ public class FleetManagerController {
         return service.drivers(authentication.getName(), search);
     }
 
+    @GetMapping("/drivers/catalog")
+    public Map<String, Object> driverCatalog(Authentication authentication,
+                                             @RequestParam(defaultValue = "") String search,
+                                             @RequestParam(defaultValue = "") String category,
+                                             @RequestParam(defaultValue = "") String city,
+                                             @RequestParam(defaultValue = "") String state,
+                                             @RequestParam(defaultValue = "0") int page,
+                                             @RequestParam(defaultValue = "15") int size) {
+        return service.driverCatalog(authentication.getName(), search, category, city, state, page, size);
+    }
+
+    @GetMapping("/drivers/catalog/{id}")
+    public Map<String, Object> driverDetails(Authentication authentication, @PathVariable long id) {
+        return service.driverDetails(authentication.getName(), id);
+    }
+
+    @GetMapping("/drivers/catalog/{id}/documents/{documentType}")
+    public ResponseEntity<Resource> driverDocument(Authentication authentication,
+                                                    @PathVariable long id,
+                                                    @PathVariable String documentType) {
+        DriverApplicationService.StoredDocument document = driverApplications.fleetManagerDocument(
+                authentication.getName(), id, documentType);
+        Path path = document.path();
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(document.contentType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.inline().filename(document.originalName()).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(new FileSystemResource(path));
+    }
+
     @GetMapping("/drivers/{id}/assignments")
     public List<Map<String, Object>> driverAssignments(Authentication authentication, @PathVariable long id) {
         return service.driverAssignments(authentication.getName(), id);
@@ -75,18 +217,6 @@ public class FleetManagerController {
     public List<Map<String, Object>> assignments(Authentication authentication,
                                                  @RequestParam(defaultValue = "") String status) {
         return service.assignments(authentication.getName(), status, 500);
-    }
-
-    @GetMapping("/trip-dispatch")
-    public List<Map<String, Object>> tripDispatchBookings(Authentication authentication) {
-        return service.tripDispatchBookings(authentication.getName());
-    }
-
-    @PostMapping("/trip-dispatch")
-    public ResponseEntity<Map<String, Object>> assignBookingDriver(Authentication authentication,
-                                                                    @Valid @RequestBody FleetTripAssignmentRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(service.assignBookingDriver(authentication.getName(), request));
     }
 
     @PostMapping("/assignments")
@@ -115,6 +245,11 @@ public class FleetManagerController {
     @GetMapping("/rentals/{id}")
     public Map<String, Object> rental(Authentication authentication, @PathVariable long id) {
         return service.rentalById(authentication.getName(), id);
+    }
+
+    @GetMapping("/rentals/history")
+    public List<Map<String, Object>> rentalHistory(Authentication authentication) {
+        return service.rentalHistory(authentication.getName(), 500);
     }
 
     @PostMapping("/rentals/{id}/issues")
@@ -225,5 +360,18 @@ public class FleetManagerController {
                                                 @Valid @RequestBody FleetPasswordChangeRequest request) {
         service.changePassword(authentication.getName(), request);
         return ResponseEntity.noContent().build();
+    }
+
+    private ResponseEntity<Resource> bookingCustomerDocumentResponse(
+            FleetManagerOperationsService.KycDocument document, boolean download) {
+        ContentDisposition disposition = download
+                ? ContentDisposition.attachment().filename(document.originalName()).build()
+                : ContentDisposition.inline().filename(document.originalName()).build();
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(document.contentType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(new FileSystemResource(document.path()));
     }
 }

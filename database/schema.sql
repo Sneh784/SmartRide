@@ -68,8 +68,8 @@ CREATE TABLE IF NOT EXISTS customer_wishlist (
 CREATE TABLE IF NOT EXISTS customer_kyc (
     customer_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     document_type VARCHAR(40) NOT NULL,
-    document_last_four VARCHAR(4) NOT NULL,
-    status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    document_last_four VARCHAR(4),
+    status VARCHAR(20) NOT NULL DEFAULT 'UPLOADED',
     rejection_reason VARCHAR(1000),
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -89,31 +89,6 @@ CREATE TABLE IF NOT EXISTS customer_support_tickets (
     subject VARCHAR(160) NOT NULL,
     message VARCHAR(3000) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS driver_preferences (
-    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    is_available BOOLEAN NOT NULL DEFAULT TRUE,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS driver_documents (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    document_type VARCHAR(40) NOT NULL,
-    storage_key VARCHAR(80) NOT NULL UNIQUE,
-    original_name VARCHAR(255) NOT NULL,
-    content_type VARCHAR(100) NOT NULL,
-    uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS driver_notifications (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title VARCHAR(160) NOT NULL,
-    message VARCHAR(1000) NOT NULL,
-    is_read BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -150,6 +125,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     customer_id BIGINT REFERENCES users(id),
     vehicle_id BIGINT REFERENCES vehicles(id),
     booking_type VARCHAR(50),
+    driver_required BOOLEAN NOT NULL DEFAULT FALSE,
+    driver_assignment_status VARCHAR(30) NOT NULL DEFAULT 'NOT_REQUIRED',
     pickup_date TIMESTAMP NOT NULL,
     return_date TIMESTAMP NOT NULL,
     pickup_location VARCHAR(200),
@@ -159,6 +136,19 @@ CREATE TABLE IF NOT EXISTS bookings (
     payment_status VARCHAR(50) DEFAULT 'PENDING',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS driver_required BOOLEAN;
+UPDATE bookings
+SET driver_required = (UPPER(COALESCE(booking_type, 'WITHOUT_DRIVER')) = 'WITH_DRIVER')
+WHERE driver_required IS NULL;
+ALTER TABLE bookings ALTER COLUMN driver_required SET DEFAULT FALSE;
+ALTER TABLE bookings ALTER COLUMN driver_required SET NOT NULL;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS driver_assignment_status VARCHAR(30);
+UPDATE bookings SET driver_assignment_status =
+    CASE WHEN UPPER(COALESCE(booking_type, 'WITHOUT_DRIVER')) = 'WITH_DRIVER'
+         THEN 'NOT_ASSIGNED' ELSE 'NOT_REQUIRED' END
+WHERE driver_assignment_status IS NULL;
+ALTER TABLE bookings ALTER COLUMN driver_assignment_status SET DEFAULT 'NOT_REQUIRED';
+ALTER TABLE bookings ALTER COLUMN driver_assignment_status SET NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
@@ -174,6 +164,12 @@ CREATE TABLE IF NOT EXISTS payments (
 ALTER TABLE vehicles
     ADD COLUMN IF NOT EXISTS registration_number VARCHAR(50),
     ADD COLUMN IF NOT EXISTS operational_status VARCHAR(30) NOT NULL DEFAULT 'AVAILABLE';
+
+CREATE TABLE IF NOT EXISTS fleet_manager_vendor_defaults (
+    vendor_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    fleet_manager_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    configured_by BIGINT REFERENCES users(id)
+);
 
 CREATE TABLE IF NOT EXISTS fleet_manager_vehicle_access (
     fleet_manager_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -207,6 +203,35 @@ CREATE TABLE IF NOT EXISTS fleet_vehicle_assignments (
     CHECK (end_at IS NULL OR end_at > start_at)
 );
 
+ALTER TABLE fleet_vehicle_assignments
+    ADD COLUMN IF NOT EXISTS booking_id BIGINT REFERENCES bookings(id);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS driver_id BIGINT REFERENCES users(id);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS returned_at TIMESTAMP;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP;
+ALTER TABLE users ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE fleet_vehicle_assignments ADD COLUMN IF NOT EXISTS trip_started_at TIMESTAMP;
+ALTER TABLE fleet_vehicle_assignments ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP;
+ALTER TABLE fleet_vehicle_assignments ADD COLUMN IF NOT EXISTS trip_finished_at TIMESTAMP;
+ALTER TABLE fleet_vehicle_assignments ADD COLUMN IF NOT EXISTS rejection_reason VARCHAR(500);
+UPDATE fleet_vehicle_assignments SET status = 'REQUESTED'
+WHERE booking_id IS NOT NULL AND status = 'PENDING';
+UPDATE bookings b SET driver_assignment_status = COALESCE((
+    SELECT CASE
+        WHEN assignment.status IN ('REQUESTED','PENDING') THEN 'REQUESTED'
+        WHEN assignment.status IN ('ACCEPTED','ASSIGNED','IN_PROGRESS','COMPLETED') THEN 'ACCEPTED'
+        ELSE 'NOT_ASSIGNED'
+    END
+    FROM fleet_vehicle_assignments assignment
+    WHERE assignment.booking_id = b.id
+    ORDER BY assignment.created_at DESC, assignment.id DESC LIMIT 1
+), CASE WHEN b.driver_required THEN 'NOT_ASSIGNED' ELSE 'NOT_REQUIRED' END)
+WHERE b.driver_assignment_status = 'NOT_REQUIRED' AND b.driver_required = TRUE;
+DROP INDEX IF EXISTS idx_fleet_assignments_current_booking;
+CREATE UNIQUE INDEX idx_fleet_assignments_current_booking
+    ON fleet_vehicle_assignments(booking_id)
+    WHERE booking_id IS NOT NULL AND status IN ('REQUESTED','PENDING','ACCEPTED','ASSIGNED','IN_PROGRESS');
+
 CREATE TABLE IF NOT EXISTS fleet_maintenance_records (
     id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     fleet_manager_id BIGINT NOT NULL REFERENCES users(id),
@@ -223,6 +248,18 @@ CREATE TABLE IF NOT EXISTS fleet_maintenance_records (
     notes VARCHAR(2000),
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS fleet_assignment_email_outbox (
+    assignment_id BIGINT NOT NULL REFERENCES fleet_vehicle_assignments(id),
+    recipient_id BIGINT NOT NULL REFERENCES users(id),
+    subject VARCHAR(160) NOT NULL,
+    message VARCHAR(1000) NOT NULL,
+    status VARCHAR(12) NOT NULL DEFAULT 'PENDING',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_error VARCHAR(200),
+    PRIMARY KEY (assignment_id, recipient_id)
 );
 
 CREATE TABLE IF NOT EXISTS fleet_maintenance_requests (
@@ -258,10 +295,6 @@ CREATE TABLE IF NOT EXISTS fleet_manager_preferences (
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_vehicles_city ON vehicles(city);
 CREATE INDEX IF NOT EXISTS idx_bookings_customer ON bookings(customer_id);
-CREATE INDEX IF NOT EXISTS idx_fm_vehicle_access_vehicle ON fleet_manager_vehicle_access(vehicle_id);
-CREATE INDEX IF NOT EXISTS idx_fm_driver_access_driver ON fleet_manager_driver_access(driver_id);
-CREATE INDEX IF NOT EXISTS idx_driver_documents_user ON driver_documents(user_id, uploaded_at);
-CREATE INDEX IF NOT EXISTS idx_driver_notifications_user_read ON driver_notifications(user_id, is_read, created_at);
 CREATE INDEX IF NOT EXISTS idx_fleet_assignments_vehicle_dates ON fleet_vehicle_assignments(vehicle_id, start_at, end_at);
 CREATE INDEX IF NOT EXISTS idx_fleet_assignments_driver_dates ON fleet_vehicle_assignments(driver_id, start_at, end_at);
 CREATE INDEX IF NOT EXISTS idx_fleet_maintenance_vehicle_status ON fleet_maintenance_records(vehicle_id, status, scheduled_at);

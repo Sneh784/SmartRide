@@ -26,13 +26,16 @@ public class AdminPortalService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final ApprovalEmailNotificationService approvalEmails;
+    private final AdminFleetManagerScopeService fleetAccess;
 
     public AdminPortalService(AdminPortalRepository repository, UserRepository userRepository,
-                              PasswordEncoder passwordEncoder, ApprovalEmailNotificationService approvalEmails) {
+                              PasswordEncoder passwordEncoder, ApprovalEmailNotificationService approvalEmails,
+                              AdminFleetManagerScopeService fleetAccess) {
         this.repository = repository;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.approvalEmails = approvalEmails;
+        this.fleetAccess = fleetAccess;
     }
 
     public Map<String, Object> dashboard(String period) {
@@ -119,6 +122,8 @@ public class AdminPortalService {
 
     @Transactional
     public void setVehicleStatus(String actor, long vehicleId, AdminStatusRequest request) {
+        User admin = requireAdmin(actor);
+        fleetAccess.lockVehicleVendor(vehicleId);
         String status = request.status().trim().toUpperCase(Locale.ROOT);
         if (!Set.of("APPROVED", "REJECTED", "SUSPENDED").contains(status)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid vehicle status");
@@ -130,8 +135,13 @@ public class AdminPortalService {
         if (repository.setVehicleStatus(vehicleId, status, reason) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Vehicle not found");
         }
+        if ("APPROVED".equals(status)) fleetAccess.assignApprovedVehicle(vehicleId, admin.getId());
         repository.audit(actor, status, "VEHICLE", vehicleId, reason);
     }
+
+    public String driverFleetAssignmentStatus(long id) { return "AVAILABLE_DRIVER_POOL"; }
+
+    public String vehicleFleetAssignmentStatus(long id) { return fleetAccess.vehicleAssignmentStatus(id); }
 
     public List<Map<String, Object>> bookings(String status, String search) {
         return repository.bookings(empty(status), empty(search));
@@ -141,23 +151,7 @@ public class AdminPortalService {
         return repository.payments(empty(status), empty(search));
     }
 
-    public List<Map<String, Object>> kyc(String status) { return repository.kyc(empty(status)); }
-
-    @Transactional
-    public void setKycStatus(String actor, long customerId, AdminStatusRequest request) {
-        String status = request.status().trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("VERIFIED", "REJECTED", "PENDING").contains(status)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification status");
-        }
-        String reason = request.reason() == null ? null : request.reason().trim();
-        if ("REJECTED".equals(status) && (reason == null || reason.isBlank())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A rejection reason is required");
-        }
-        if (repository.setKycStatus(customerId, status, reason) == 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "KYC submission not found");
-        }
-        repository.audit(actor, status, "CUSTOMER_KYC", customerId, reason);
-    }
+    public List<Map<String, Object>> kyc() { return repository.kyc(); }
 
     public List<Map<String, Object>> support(String status) { return repository.support(empty(status)); }
 

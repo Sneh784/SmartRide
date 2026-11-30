@@ -16,8 +16,8 @@ function Loading() {
   return <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-slate-500"><LoaderCircle size={18} className="animate-spin" />Loading records…</div>;
 }
 
-function DataTable({ rows, columns, empty }) {
-  return rows?.length ? <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{columns.map(([key, label]) => <th key={key} className="px-4 py-3 font-bold">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={read(row, 'id')} className="hover:bg-slate-50">{columns.map(([key]) => <td key={key} className="px-4 py-3 text-slate-700">{key === 'amount' || key === 'daily_rate' ? money(read(row, key)) : key === 'status' || key === 'approval_status' || key === 'availability_status' ? <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold">{String(read(row, key) || '—').replaceAll('_', ' ')}</span> : key.endsWith('date') || key === 'created_at' || key === 'payment_date' ? date(read(row, key)) : read(row, key) ?? '—'}</td>)}</tr>)}</tbody></table></div>
+function DataTable({ rows, columns, empty, actions }) {
+  return rows?.length ? <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{columns.map(([key, label]) => <th key={key} className="px-4 py-3 font-bold">{label}</th>)}{actions && <th className="px-4 py-3">Actions</th>}</tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={read(row, 'id')} className="hover:bg-slate-50">{columns.map(([key]) => <td key={key} className="px-4 py-3 text-slate-700">{key === 'amount' || key === 'daily_rate' ? money(read(row, key)) : key === 'status' || key === 'approval_status' || key === 'availability_status' ? <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold">{String(read(row, key) || '—').replaceAll('_', ' ')}</span> : key.endsWith('date') || key === 'created_at' || key === 'payment_date' ? date(read(row, key)) : read(row, key) ?? '—'}</td>)}{actions && <td className="px-4 py-3">{actions(row)}</td>}</tr>)}</tbody></table></div>
     : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">{empty}</div>;
 }
 
@@ -69,6 +69,21 @@ export function VendorBookings({ mode }) {
       setSaving(false);
     }
   };
+  const handover = async (row) => {
+    const returning = mode === 'active';
+    const message = returning ? 'Confirm that you received and checked the vehicle.' : 'Confirm that you verified the customer and handed over the vehicle.';
+    if (!window.confirm(message)) return;
+    setSaving(true);
+    setActionError('');
+    try {
+      await (returning ? vendorApi.recordReturn(row.id) : vendorApi.recordPickup(row.id));
+      reload();
+    } catch (requestError) {
+      setActionError(requestError?.response?.data?.detail || requestError?.response?.data?.message || 'Could not record handover.');
+    } finally {
+      setSaving(false);
+    }
+  };
   const columns = [[ 'id', 'Booking ID' ], ['vehicle_name', 'Vehicle'], ['customer_name', 'Customer'], ['pickup_date', 'Pickup date'], ['return_date', 'Return date'], ['pickup_location', 'Pickup location'], ['amount', 'Amount'], ['status', 'Status']];
   return <>
     <header className="mb-6"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#D95400]">Booking management</p><h1 className="mt-1 text-2xl font-extrabold">{title}</h1><p className="mt-2 text-sm text-slate-500">Showing booking records for vehicles owned by your account. Customer contact details are not exposed.</p></header>
@@ -81,7 +96,14 @@ export function VendorBookings({ mode }) {
           <td className="px-4 py-3"><div className="flex gap-2"><button onClick={() => setReviewTarget({ booking: row, decision: 'CONFIRMED' })} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100">Accept</button><button onClick={() => setReviewTarget({ booking: row, decision: 'REJECTED' })} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100">Reject</button></div></td>
         </tr>)}</tbody>
       </table></div>
-    ) : <DataTable rows={rows} columns={columns} empty="There are no bookings in this section." />}
+    ) : <DataTable rows={rows} columns={columns} empty="There are no bookings in this section."
+      actions={['confirmed', 'active'].includes(mode) ? (row) => {
+        const returning = mode === 'active';
+        return <button type="button" disabled={saving || (!returning && read(row, 'payment_status') !== 'PAID')}
+          onClick={() => handover(row)} className="rounded-lg bg-orange-50 px-3 py-2 text-xs font-bold text-[#B54700] disabled:opacity-50">
+          {returning ? 'Confirm return' : read(row, 'payment_status') === 'PAID' ? 'Verify pickup' : 'Awaiting payment'}
+        </button>;
+      } : undefined} />}
     {reviewTarget && <BookingDecisionDialog target={reviewTarget} saving={saving} onClose={() => setReviewTarget(null)} onConfirm={review} />}
   </>;
 }

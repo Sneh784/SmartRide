@@ -17,7 +17,7 @@ public class AdminPortalRepository {
     }
 
     public Map<String, Object> dashboard() {
-        return jdbc.queryForMap("""
+        return normalized(jdbc.queryForMap("""
                 SELECT
                   (SELECT COUNT(*) FROM users WHERE role = 'CUSTOMER') AS customers,
                   (SELECT COUNT(*) FROM users WHERE role = 'VENDOR') AS vendors,
@@ -27,30 +27,42 @@ public class AdminPortalRepository {
                   ((SELECT COUNT(*) FROM users WHERE role IN ('VENDOR','DRIVER','FLEET_MANAGER') AND approval_status = 'PENDING')
                     + (SELECT COUNT(*) FROM vehicles WHERE approval_status = 'PENDING')) AS pending_approvals,
                   (SELECT COUNT(*) FROM bookings) AS bookings,
-                  (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE UPPER(status) IN ('SUCCESS','SUCCEEDED','COMPLETED')) AS revenue,
+                  (SELECT COUNT(*) FROM payments) AS payments,
+                  (SELECT COUNT(*) FROM customer_kyc_documents
+                    WHERE document_category IN ('GOVERNMENT_ID','DRIVING_LICENSE')
+                      AND document_storage_key IS NOT NULL) AS uploaded_kyc,
+                  (SELECT COUNT(*) FROM customer_support_tickets WHERE UPPER(status) IN ('OPEN','IN_PROGRESS')) AS open_support,
+                  (SELECT COUNT(*) FROM bookings WHERE UPPER(status) = 'CONFIRMED') AS confirmed_bookings,
+                  (SELECT COUNT(*) FROM bookings WHERE UPPER(status) = 'REJECTED') AS rejected_bookings,
+                  (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE UPPER(status) IN ('PAID','SUCCESS','SUCCEEDED','COMPLETED')) AS revenue,
                   (SELECT COUNT(*) FROM bookings WHERE UPPER(status) = 'PENDING') AS pending_bookings,
                   (SELECT COUNT(*) FROM bookings WHERE UPPER(status) IN ('ACTIVE','IN_PROGRESS','IN PROGRESS')) AS active_bookings,
                   (SELECT COUNT(*) FROM bookings WHERE UPPER(status) IN ('COMPLETED','RETURNED')) AS completed_bookings,
                   (SELECT COUNT(*) FROM bookings WHERE UPPER(status) IN ('CANCELLED','CANCELED')) AS cancelled_bookings
-                """);
+                """));
     }
 
     public List<Map<String, Object>> revenue(String period) {
+        String bucket = switch (period) {
+            case "day", "week", "year" -> period;
+            default -> "month";
+        };
         return jdbc.queryForList("""
-                SELECT date_trunc(?, p.created_at) AS period,
-                       COALESCE(SUM(p.amount), 0) AS revenue,
-                       COUNT(*) AS transactions
-                FROM payments p
-                WHERE UPPER(p.status) IN ('SUCCESS','SUCCEEDED','COMPLETED')
-                GROUP BY date_trunc(?, p.created_at)
-                ORDER BY period DESC
+                SELECT bucket.period, COALESCE(SUM(bucket.amount), 0) AS revenue, COUNT(*) AS transactions
+                FROM (
+                    SELECT date_trunc('%s', p.created_at) AS period, p.amount
+                    FROM payments p
+                    WHERE UPPER(p.status) IN ('PAID','SUCCESS','SUCCEEDED','COMPLETED')
+                ) bucket
+                GROUP BY bucket.period
+                ORDER BY bucket.period DESC
                 LIMIT 24
-                """, period, period);
+                """.formatted(bucket)).stream().map(AdminPortalRepository::normalized).toList();
     }
 
     public List<Map<String, Object>> recentActivity() {
         return jdbc.queryForList("""
-                (SELECT 'New account' AS title, full_name AS description, role AS type,
+                (SELECT 'New account' AS title, full_name AS description, CAST(role AS VARCHAR) AS type,
                         created_at AS occurred_at FROM users ORDER BY created_at DESC LIMIT 5)
                 UNION ALL
                 (SELECT 'New booking' AS title, CONCAT('Booking #', id) AS description, 'BOOKING' AS type,
@@ -107,13 +119,21 @@ public class AdminPortalRepository {
 
     public List<Map<String, Object>> vehicles(String status, String search) {
         return jdbc.queryForList("""
-                SELECT id, title, brand, model, category, city, location, daily_rate,
-                       availability_status, approval_status, approval_reason
-                FROM vehicles
-                WHERE (? = '' OR COALESCE(approval_status, 'PENDING') = ?)
-                  AND (? = '' OR LOWER(title) LIKE LOWER(?) OR LOWER(brand) LIKE LOWER(?) OR LOWER(model) LIKE LOWER(?))
-                ORDER BY id DESC
-                """, status, status, search, "%" + search + "%", "%" + search + "%", "%" + search + "%");
+                SELECT v.id, v.title, v.brand, v.model, v.category, v.city, v.location, v.daily_rate,
+                       v.registration_number, v.availability_status, v.approval_status, v.approval_reason,
+                       u.full_name AS vendor_name,
+                       (SELECT m.id FROM vehicle_media m WHERE m.vehicle_id = v.id
+                        AND m.media_type = 'PHOTO' ORDER BY m.id LIMIT 1) AS cover_id,
+                       (SELECT m.secure_url FROM vehicle_media m WHERE m.vehicle_id = v.id
+                        AND m.media_type = 'PHOTO' ORDER BY m.id LIMIT 1) AS cover_url,
+                       (SELECT COUNT(*) FROM vehicle_media m WHERE m.vehicle_id = v.id
+                        AND m.media_type <> 'PHOTO') AS document_count
+                FROM vehicles v LEFT JOIN users u ON u.id = v.vendor_id
+                WHERE (? = '' OR UPPER(COALESCE(v.approval_status, 'PENDING')) = UPPER(?))
+                  AND (? = '' OR CONCAT_WS(' ', v.title, v.brand, v.model, v.registration_number,
+                                           v.city, v.category, u.full_name) ILIKE ?)
+                ORDER BY v.id DESC
+                """, status, status, search, "%" + search + "%").stream().map(AdminPortalRepository::normalized).toList();
     }
 
     public int setVehicleStatus(long id, String status, String reason) {
@@ -154,23 +174,19 @@ public class AdminPortalRepository {
                 """, status, status, search, search, search, "%" + search + "%");
     }
 
-    public List<Map<String, Object>> kyc(String status) {
+    public List<Map<String, Object>> kyc() {
         return jdbc.queryForList("""
-                SELECT k.customer_id AS id, k.document_type, k.document_last_four,
+                SELECT k.id, k.customer_id, k.document_category, k.document_type, k.document_last_four,
                        k.document_original_name,
                        CASE WHEN k.document_storage_key IS NULL THEN FALSE ELSE TRUE END AS has_document,
-                       k.status, k.rejection_reason, k.submitted_at,
+                       CASE WHEN k.document_storage_key IS NULL THEN 'NOT_UPLOADED' ELSE 'UPLOADED' END AS status,
+                       k.submitted_at,
                        u.full_name AS customer_name, u.email
-                FROM customer_kyc k JOIN users u ON u.id = k.customer_id
-                WHERE (? = '' OR UPPER(k.status) = UPPER(?))
+                FROM customer_kyc_documents k JOIN users u ON u.id = k.customer_id
+                WHERE k.document_category IN ('GOVERNMENT_ID','DRIVING_LICENSE')
+                  AND k.document_storage_key IS NOT NULL
                 ORDER BY k.submitted_at DESC
-                """, status, status).stream().map(AdminPortalRepository::normalized).toList();
-    }
-
-    public int setKycStatus(long customerId, String status, String reason) {
-        return jdbc.update("""
-                UPDATE customer_kyc SET status = ?, rejection_reason = ? WHERE customer_id = ?
-                """, status, reason, customerId);
+                """).stream().map(AdminPortalRepository::normalized).toList();
     }
 
     public List<Map<String, Object>> support(String status) {
