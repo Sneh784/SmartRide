@@ -32,8 +32,12 @@ class EmailServiceTest {
         assertEquals("Your SmartRide Driver Profile Has Been Approved!", message.getSubject());
         assertEquals("driver@example.com", message.getRecipients(Message.RecipientType.TO)[0].toString());
         String html = content(message);
-        assertTrue(html.contains("Dear &lt;Driver&gt;"));
-        assertTrue(html.contains("https://app.example/driver/login"));
+        String body = html.replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ");
+        assertTrue(body.contains("Dear &lt;Driver&gt;, Congratulations! "
+                + "Your SmartRide Driver Profile has been successfully approved by the Admin. "
+                + "You can now log in to your SmartRide Driver Account using your registered email address and password. "
+                + "Welcome to SmartRide! Best Regards, SmartRide Team"));
+        assertTrue(html.contains("href=\"https://app.example/driver/login\""));
     }
 
     private static String content(Part part) throws Exception {

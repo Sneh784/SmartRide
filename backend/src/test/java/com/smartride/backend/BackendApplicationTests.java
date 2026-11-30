@@ -42,6 +42,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -118,12 +119,7 @@ class BackendApplicationTests {
 				Map.entry("mobileNumber", "9876543210"),
 				Map.entry("password", "StrongPass1!"),
 				Map.entry("confirmPassword", "StrongPass1!"),
-				Map.entry("businessName", "Integration Rentals"),
-				Map.entry("businessType", "Individual"),
-				Map.entry("businessEmail", "business-" + suffix + "@example.com"),
-				Map.entry("businessMobile", "+91 98765-43211"),
 				Map.entry("businessAddress", "1 Test Street"),
-				Map.entry("registrationNumber", "REG-" + suffix.substring(0, 8)),
 				Map.entry("city", "Bengaluru"),
 				Map.entry("state", "Karnataka"),
 				Map.entry("pincode", "560001"),
@@ -136,9 +132,7 @@ class BackendApplicationTests {
 						.file(applicationPart)
 						.file(new MockMultipartFile("profileImage", "profile.png", "image/png", png))
 						.file(new MockMultipartFile("identityProof", "identity.pdf", "application/pdf", pdf))
-						.file(new MockMultipartFile("panCard", "pan.pdf", "application/pdf", pdf))
-						.file(new MockMultipartFile("businessDocument", "registration.pdf", "application/pdf", pdf))
-						.file(new MockMultipartFile("addressProof", "address.pdf", "application/pdf", pdf)))
+						.file(new MockMultipartFile("panCard", "pan.pdf", "application/pdf", pdf)))
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.status").value("PENDING"))
 				.andExpect(jsonPath("$.email").value(email));
@@ -146,7 +140,28 @@ class BackendApplicationTests {
 		String applicationNumber = jdbcTemplate.queryForObject(
 				"SELECT application_number FROM vendor_applications WHERE user_id = "
 						+ "(SELECT id FROM users WHERE email = ?)", String.class, email);
-		org.junit.jupiter.api.Assertions.assertEquals(5, jdbcTemplate.queryForObject("""
+		org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject("""
+				SELECT COUNT(*) FROM vendor_applications
+				WHERE application_number = ? AND business_name IS NULL
+				  AND business_type IS NULL AND business_address = '1 Test Street'
+				  AND business_email IS NULL AND business_mobile IS NULL AND registration_number IS NULL
+				""", Integer.class, applicationNumber));
+		User admin = createDashboardUser(RoleName.ADMIN, "Vendor Verification Admin",
+				"vendor-review-" + suffix + "@example.com", "APPROVED", true);
+		String auth = "Bearer " + jwtService.generateToken(admin.getEmail());
+		long applicationId = jdbcTemplate.queryForObject(
+				"SELECT id FROM vendor_applications WHERE application_number = ?", Long.class, applicationNumber);
+		String adminPath = "/api/admin/vendors/" + applicationId;
+		mockMvc.perform(get(adminPath).header("Authorization", auth))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.businessAddress").value("1 Test Street"))
+				.andExpect(jsonPath("$.businessEmail").doesNotHaveJsonPath())
+				.andExpect(jsonPath("$.businessMobile").doesNotHaveJsonPath())
+				.andExpect(jsonPath("$.registrationNumber").doesNotHaveJsonPath())
+				.andExpect(jsonPath("$.documents.length()").value(3));
+		mockMvc.perform(get(adminPath + "/vehicles").header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.statistics.total").value(0));
+		org.junit.jupiter.api.Assertions.assertEquals(3, jdbcTemplate.queryForObject("""
 				SELECT COUNT(*) FROM vendor_documents d
 				JOIN vendor_applications a ON a.id = d.application_id
 				WHERE a.application_number = ?
@@ -160,20 +175,92 @@ class BackendApplicationTests {
 		org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject("""
 				SELECT COUNT(*) FROM vendor_documents d
 				JOIN vendor_applications a ON a.id = d.application_id
-				WHERE a.application_number = ? AND d.document_type = 'BUSINESS_REGISTRATION'
+				WHERE a.application_number = ? AND d.document_type = 'PAN_CARD'
 				  AND d.content_type = 'application/pdf'
 				""", Integer.class, applicationNumber));
-		verify(cloudinaryImageStorage, times(5)).store(any(), anyString(), anyBoolean());
+		verify(cloudinaryImageStorage, times(3)).store(any(), anyString(), anyBoolean());
 
 		mockMvc.perform(multipart("/api/vendor/auth/register")
 						.file(applicationPart)
 						.file(new MockMultipartFile("profileImage", "profile.png", "image/png", png))
 						.file(new MockMultipartFile("identityProof", "identity.pdf", "application/pdf", pdf))
-						.file(new MockMultipartFile("panCard", "pan.pdf", "application/pdf", pdf))
-						.file(new MockMultipartFile("businessDocument", "registration.pdf", "application/pdf", pdf))
-						.file(new MockMultipartFile("addressProof", "address.pdf", "application/pdf", pdf)))
+						.file(new MockMultipartFile("panCard", "pan.pdf", "application/pdf", pdf)))
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.message").value("An account with this email already exists"));
+
+		jdbcTemplate.update("""
+				UPDATE vendor_applications SET business_name = 'Integration Rentals', business_type = 'Individual',
+				    business_email = ?, business_mobile = ?, registration_number = ?
+				WHERE id = ?
+				""", "legacy@example.com", "9876543211", "LEGACY-REG", applicationId);
+		mockMvc.perform(get(adminPath).header("Authorization", auth))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.businessName").value("Integration Rentals"))
+				.andExpect(jsonPath("$.businessEmail").value("legacy@example.com"))
+				.andExpect(jsonPath("$.businessMobile").value("9876543211"))
+				.andExpect(jsonPath("$.registrationNumber").value("LEGACY-REG"));
+	}
+
+	@Test
+	void adminCanFetchSearchAndFilterRegisteredCustomers() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		User admin = createDashboardUser(RoleName.ADMIN, "Customer Review Admin",
+				"admin-" + suffix + "@example.com", "APPROVED", true);
+		User customer = createDashboardUser(RoleName.CUSTOMER, "Customer " + suffix,
+				"customer-" + suffix + "@example.com", null, true);
+		String auth = "Bearer " + jwtService.generateToken(admin.getEmail());
+		String path = "/api/admin/users/customer";
+
+		mockMvc.perform(get(path).param("search", suffix).param("status", "ACTIVE").header("Authorization", auth))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].email").value(customer.getEmail()))
+				.andExpect(jsonPath("$[0].status").value("ACTIVE"));
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(path + "/" + customer.getId() + "/status")
+						.header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+						.content("{\"status\":\"SUSPENDED\"}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(get(path).param("search", suffix).param("status", "SUSPENDED").header("Authorization", auth))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].status").value("SUSPENDED"));
+	}
+
+	@Test
+	void adminCanDeleteVendorWhileRetainingTheApplicationRecord() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		User admin = createDashboardUser(RoleName.ADMIN, "Vendor Review Admin",
+				"admin-" + suffix + "@example.com", "APPROVED", true);
+		User vendor = createDashboardUser(RoleName.VENDOR, "Vendor To Delete",
+				"vendor-" + suffix + "@example.com", "APPROVED", true);
+		jdbcTemplate.update("""
+				INSERT INTO vendor_applications (user_id, application_number, business_name,
+				    business_type, business_email, business_mobile, business_address, city, state,
+				    pincode, status, submitted_at)
+				VALUES (?, ?, 'Test Rentals', 'Individual', ?, '9876543210', '1 Test Street',
+				    'Pune', 'Maharashtra', '411001', 'APPROVED', CURRENT_TIMESTAMP)
+				""", vendor.getId(), "SRV-" + suffix.substring(0, 12), vendor.getEmail());
+		long applicationId = jdbcTemplate.queryForObject(
+				"SELECT id FROM vendor_applications WHERE user_id = ?", Long.class, vendor.getId());
+		String path = "/api/admin/vendors/" + applicationId;
+		String adminToken = "Bearer " + jwtService.generateToken(admin.getEmail());
+
+		mockMvc.perform(delete(path).header("Authorization", "Bearer " + jwtService.generateToken(vendor.getEmail())))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(delete(path).header("Authorization", adminToken)).andExpect(status().isNoContent());
+		mockMvc.perform(delete(path).header("Authorization", adminToken)).andExpect(status().isNoContent());
+		mockMvc.perform(get(path).header("Authorization", adminToken)).andExpect(status().isNotFound());
+		mockMvc.perform(get("/api/admin/vendors").param("search", vendor.getEmail()).header("Authorization", adminToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalElements").value(0));
+
+		org.junit.jupiter.api.Assertions.assertFalse(userRepository.findById(vendor.getId()).orElseThrow().isActive());
+		org.junit.jupiter.api.Assertions.assertEquals("DELETED", jdbcTemplate.queryForObject(
+				"SELECT status FROM vendor_applications WHERE id = ?", String.class, applicationId));
+		org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject("""
+				SELECT COUNT(*) FROM admin_audit_log
+				WHERE entity_id = ? AND entity_type = 'VENDOR_APPLICATION' AND action = 'DELETED'
+				""", Integer.class, applicationId));
 	}
 
 	@Test
@@ -264,12 +351,26 @@ class BackendApplicationTests {
 				.andExpect(content().contentType(MediaType.IMAGE_PNG))
 				.andExpect(content().bytes(png));
 
-		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(
-						"/api/admin/users/DRIVER/" + driver.getId() + "/status")
+		String statusPath = "/api/admin/users/DRIVER/" + driver.getId() + "/status";
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(statusPath)
 						.header("Authorization", "Bearer " + token)
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("{\"status\":\"APPROVED\"}"))
 				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.emailAttemptCount").value(1))
+				.andExpect(jsonPath("$.status").value("APPROVED"));
+
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(statusPath)
+						.header("Authorization", "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"status\":\"PENDING\"}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(statusPath)
+						.header("Authorization", "Bearer " + token)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"status\":\"APPROVED\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.emailAttemptCount").value(1))
 				.andExpect(jsonPath("$.status").value("APPROVED"));
 
 		org.junit.jupiter.api.Assertions.assertTrue(userRepository.findByEmail(email).orElseThrow().isActive());
@@ -278,6 +379,35 @@ class BackendApplicationTests {
 						.content(objectMapper.writeValueAsBytes(Map.of("email", email, "password", "StrongPass1!"))))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.role").value("DRIVER"));
+
+		String driverPath = "/api/admin/drivers/" + driver.getId();
+		String reactivatePath = driverPath + "/reactivate";
+		String adminAuth = "Bearer " + token;
+		String driverAuth = "Bearer " + jwtService.generateToken(email);
+		mockMvc.perform(delete(driverPath).header("Authorization", driverAuth)).andExpect(status().isForbidden());
+		mockMvc.perform(put(reactivatePath).header("Authorization", adminAuth)).andExpect(status().isConflict());
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(statusPath)
+						.header("Authorization", adminAuth).contentType(MediaType.APPLICATION_JSON)
+						.content("{\"status\":\"SUSPENDED\"}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(put(reactivatePath).header("Authorization", adminAuth)).andExpect(status().isNoContent());
+		mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsBytes(Map.of("email", email, "password", "StrongPass1!"))))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.role").value("DRIVER"));
+		org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject("""
+				SELECT attempt_count FROM approval_email_notifications WHERE user_id = ? AND account_type = 'DRIVER'
+				""", Integer.class, driver.getId()));
+
+		mockMvc.perform(delete(driverPath).header("Authorization", adminAuth)).andExpect(status().isNoContent());
+		mockMvc.perform(get("/api/admin/drivers").param("search", email).header("Authorization", adminAuth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+		mockMvc.perform(put(reactivatePath).header("Authorization", adminAuth)).andExpect(status().isConflict());
+		mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsBytes(Map.of("email", email, "password", "StrongPass1!"))))
+				.andExpect(status().isBadRequest());
+		org.junit.jupiter.api.Assertions.assertEquals("DELETED", userRepository.findById(driver.getId()).orElseThrow().getApprovalStatus());
+		org.junit.jupiter.api.Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM driver_applications WHERE user_id = ?", Integer.class, driver.getId()));
 	}
 
 	@Test
@@ -1670,6 +1800,101 @@ class BackendApplicationTests {
 					.andExpect(jsonPath("$.activities").isArray())
 					.andExpect(jsonPath("$.unreadNotifications").isNumber());
 		}
+	}
+
+	@Test
+	void adminCanBrowseVehiclesForEachVendorWithCountsFiltersAndMedia() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		User admin = createDashboardUser(RoleName.ADMIN, "Vendor Vehicles Admin", "admin-" + suffix + "@example.com", "APPROVED", true);
+		User first = createDashboardUser(RoleName.VENDOR, "First " + suffix, "first-" + suffix + "@example.com", "APPROVED", true);
+		User second = createDashboardUser(RoleName.VENDOR, "Second " + suffix, "second-" + suffix + "@example.com", "APPROVED", true);
+		User empty = createDashboardUser(RoleName.VENDOR, "Empty " + suffix, "empty-" + suffix + "@example.com", "APPROVED", true);
+		String auth = "Bearer " + jwtService.generateToken(admin.getEmail());
+		String vendorAuth = "Bearer " + jwtService.generateToken(first.getEmail());
+		String firstPath = vendorVehiclesPath(first, suffix + "-A");
+		String secondPath = vendorVehiclesPath(second, suffix + "-B");
+		String emptyPath = vendorVehiclesPath(empty, suffix + "-C");
+		long sedanId = addVendorVehicle(first, "Amber Sedan " + suffix, "Cars", "MH-AMBER-" + suffix, "APPROVED");
+		addVendorVehicle(first, "Amber Scooter " + suffix, "Two-Wheelers", "MH-SCOOT-" + suffix, null);
+		addVendorVehicle(first, "Amber Van " + suffix, "Cars", "MH-VAN-" + suffix, "REJECTED");
+		long otherId = addVendorVehicle(second, "Amber Second " + suffix, "Cars", "MH-SECOND-" + suffix, "APPROVED");
+		addVendorVehicle(second, "Second Scooter " + suffix, "Two-Wheelers", "MH-OTHER-" + suffix, "PENDING");
+
+		byte[] jpg = {(byte) 0xff, (byte) 0xd8, (byte) 0xff};
+		byte[] pdf = "%PDF-1.4\nregistration".getBytes(StandardCharsets.UTF_8);
+		for (var file : Map.of("cover-" + suffix + ".jpg", jpg, "certificate-" + suffix + ".pdf", pdf).entrySet()) {
+			String key = file.getKey();
+			Files.write(tempDir.resolve(key), file.getValue());
+			boolean photo = key.endsWith(".jpg");
+			jdbcTemplate.update("""
+					INSERT INTO vehicle_media (vehicle_id, media_type, storage_key, original_name, content_type)
+					VALUES (?, ?, ?, ?, ?)
+					""", sedanId, photo ? "PHOTO" : "REGISTRATION", key, key, photo ? "image/jpeg" : "application/pdf");
+		}
+		when(vendorDocumentStorage.resolve(anyString())).thenAnswer(invocation -> tempDir.resolve(invocation.<String>getArgument(0)));
+
+		for (var expected : Map.of(first, 3, second, 2, empty, 0).entrySet()) {
+			mockMvc.perform(get("/api/admin/vendors").param("search", expected.getKey().getEmail()).header("Authorization", auth))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.items[0].totalVehicles").value(expected.getValue()));
+		}
+		mockMvc.perform(get(firstPath).header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.vendor.id").value(first.getId()))
+				.andExpect(jsonPath("$.statistics.total").value(3))
+				.andExpect(jsonPath("$.statistics.approved").value(1))
+				.andExpect(jsonPath("$.statistics.pending").value(1))
+				.andExpect(jsonPath("$.statistics.rejected").value(1))
+				.andExpect(jsonPath("$.categories.length()").value(2))
+				.andExpect(jsonPath("$.items.length()").value(3))
+				.andExpect(jsonPath("$.items[?(@.id == " + otherId + ")]").isEmpty());
+		mockMvc.perform(get(secondPath).param("search", "amber").header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.statistics.total").value(2))
+				.andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.items[0].id").value(otherId));
+		mockMvc.perform(get(firstPath).param("status", "pending").param("category", "Two-Wheelers").header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+				.andExpect(jsonPath("$.items[0].title").value("Amber Scooter " + suffix));
+		mockMvc.perform(get(firstPath).param("category", "Cars").param("size", "1").param("page", "1").header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.totalPages").value(2))
+				.andExpect(jsonPath("$.items[0].id").value(sedanId));
+		mockMvc.perform(get(emptyPath).header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.statistics.total").value(0))
+				.andExpect(jsonPath("$.items").isEmpty());
+
+		String listing = mockMvc.perform(get(firstPath).param("search", "mh-amber").header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+				.andExpect(jsonPath("$.items[0].document_count").value(1)).andReturn().getResponse().getContentAsString();
+		long coverId = objectMapper.readTree(listing).at("/items/0/cover_id").asLong();
+		String mediaPath = "/api/admin/vehicles/" + sedanId + "/media";
+		mockMvc.perform(get(mediaPath + "/" + coverId).header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(content().contentType("image/jpeg")).andExpect(content().bytes(jpg));
+		String media = mockMvc.perform(get(mediaPath).header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(jsonPath("$[1].media_type").value("REGISTRATION"))
+				.andReturn().getResponse().getContentAsString();
+		long documentId = objectMapper.readTree(media).get(1).get("id").asLong();
+		mockMvc.perform(get(mediaPath + "/" + documentId).header("Authorization", auth))
+				.andExpect(status().isOk()).andExpect(content().contentType("application/pdf")).andExpect(content().bytes(pdf));
+		mockMvc.perform(get(secondPath).header("Authorization", vendorAuth)).andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/vendor/vehicles/" + sedanId).header("Authorization", vendorAuth)).andExpect(status().isOk());
+		mockMvc.perform(get("/api/vendor/vehicles/" + otherId + "/media").header("Authorization", vendorAuth))
+				.andExpect(status().isNotFound());
+	}
+
+	private String vendorVehiclesPath(User vendor, String applicationNumber) {
+		jdbcTemplate.update("""
+				INSERT INTO vendor_applications (user_id, application_number, business_name, business_type,
+				    business_email, business_mobile, business_address, city, state, pincode, status, submitted_at)
+				VALUES (?, ?, 'Test Rentals', 'Individual', ?, '9876543210',
+				    '1 Test Street', 'Pune', 'Maharashtra', '411001', 'APPROVED', CURRENT_TIMESTAMP)
+				""", vendor.getId(), applicationNumber, vendor.getEmail());
+		long id = jdbcTemplate.queryForObject("SELECT id FROM vendor_applications WHERE user_id = ?", Long.class, vendor.getId());
+		return "/api/admin/vendors/" + id + "/vehicles";
+	}
+
+	private long addVendorVehicle(User vendor, String title, String category, String registration, String status) {
+		jdbcTemplate.update("""
+				INSERT INTO vehicles (vendor_id, title, category, registration_number, daily_rate, approval_status)
+				VALUES (?, ?, ?, ?, 1500, ?)
+				""", vendor.getId(), title, category, registration, status);
+		return dashboardVehicleId(title);
 	}
 
 	@Test

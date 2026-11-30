@@ -261,13 +261,10 @@ export function VendorProfile() {
       fields: [
         ['businessName', 'Business name'],
         ['businessType', 'Business type'],
-        ['businessEmail', 'Business email'],
-        ['businessMobile', 'Business phone'],
         ['businessAddress', 'Business address'],
         ['city', 'City'],
         ['state', 'State'],
         ['pincode', 'Pincode'],
-        ['registrationNumber', 'Registration number'],
       ],
     },
   ];

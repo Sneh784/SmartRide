@@ -20,8 +20,8 @@ public class AdminPortalRepository {
         return normalized(jdbc.queryForMap("""
                 SELECT
                   (SELECT COUNT(*) FROM users WHERE role = 'CUSTOMER') AS customers,
-                  (SELECT COUNT(*) FROM users WHERE role = 'VENDOR') AS vendors,
-                  (SELECT COUNT(*) FROM users WHERE role = 'DRIVER') AS drivers,
+                  (SELECT COUNT(*) FROM users WHERE role = 'VENDOR' AND COALESCE(approval_status, '') <> 'DELETED') AS vendors,
+                  (SELECT COUNT(*) FROM users WHERE role = 'DRIVER' AND COALESCE(approval_status, '') <> 'DELETED') AS drivers,
                   (SELECT COUNT(*) FROM users WHERE role = 'FLEET_MANAGER') AS fleet_managers,
                   (SELECT COUNT(*) FROM vehicles) AS vehicles,
                   ((SELECT COUNT(*) FROM users WHERE role IN ('VENDOR','DRIVER','FLEET_MANAGER') AND approval_status = 'PENDING')
@@ -84,10 +84,12 @@ public class AdminPortalRepository {
                                 'NOT_SENT') AS approval_email_status
                 FROM users
                 WHERE role = ?
+                  AND COALESCE(approval_status, '') <> 'DELETED'
                   AND (? = '' OR COALESCE(approval_status, CASE WHEN is_active THEN 'ACTIVE' ELSE 'SUSPENDED' END) = ?)
                   AND (? = '' OR LOWER(full_name) LIKE LOWER(?) OR LOWER(email) LIKE LOWER(?))
                 ORDER BY created_at DESC NULLS LAST, id DESC
-                """, role, status, status, search, "%" + search + "%", "%" + search + "%");
+                """, role, status, status, search, "%" + search + "%", "%" + search + "%")
+                .stream().map(AdminPortalRepository::normalized).toList();
     }
 
     public String userRole(long id) {
@@ -97,8 +99,23 @@ public class AdminPortalRepository {
     public int setUserStatus(long id, String role, String status, String reason) {
         boolean active = "ACTIVE".equals(status) || "APPROVED".equals(status);
         return jdbc.update("""
-                UPDATE users SET approval_status = ?, approval_reason = ?, is_active = ? WHERE id = ? AND role = ?
+                UPDATE users SET approval_status = ?, approval_reason = ?, is_active = ?
+                WHERE id = ? AND role = ? AND COALESCE(approval_status, '') <> 'DELETED'
                 """, status, reason, active, id, role);
+    }
+
+    public int reactivateDriver(long id) {
+        return jdbc.update("""
+                UPDATE users SET approval_status = 'APPROVED', approval_reason = NULL, is_active = TRUE
+                WHERE id = ? AND role = 'DRIVER' AND approval_status = 'SUSPENDED'
+                """, id);
+    }
+
+    public int deleteDriver(long id) {
+        return jdbc.update("""
+                UPDATE users SET approval_status = 'DELETED', is_active = FALSE
+                WHERE id = ? AND role = 'DRIVER' AND COALESCE(approval_status, '') <> 'DELETED'
+                """, id);
     }
 
     public int approveDriver(long id, long adminId) {
@@ -117,10 +134,10 @@ public class AdminPortalRepository {
                 """, action, entityType, entityId, reason, adminEmail);
     }
 
-    public List<Map<String, Object>> vehicles(String status, String search) {
-        return jdbc.queryForList("""
+    private static final String VEHICLE_LISTING = """
                 SELECT v.id, v.title, v.brand, v.model, v.category, v.city, v.location, v.daily_rate,
                        v.registration_number, v.availability_status, v.approval_status, v.approval_reason,
+                       v.created_at, v.with_driver_available, v.without_driver_available, v.with_driver_rate,
                        u.full_name AS vendor_name,
                        (SELECT m.id FROM vehicle_media m WHERE m.vehicle_id = v.id
                         AND m.media_type = 'PHOTO' ORDER BY m.id LIMIT 1) AS cover_id,
@@ -129,11 +146,65 @@ public class AdminPortalRepository {
                        (SELECT COUNT(*) FROM vehicle_media m WHERE m.vehicle_id = v.id
                         AND m.media_type <> 'PHOTO') AS document_count
                 FROM vehicles v LEFT JOIN users u ON u.id = v.vendor_id
+                """;
+
+    public List<Map<String, Object>> vehicles(String status, String search) {
+        return jdbc.queryForList(VEHICLE_LISTING + """
                 WHERE (? = '' OR UPPER(COALESCE(v.approval_status, 'PENDING')) = UPPER(?))
                   AND (? = '' OR CONCAT_WS(' ', v.title, v.brand, v.model, v.registration_number,
                                            v.city, v.category, u.full_name) ILIKE ?)
                 ORDER BY v.id DESC
                 """, status, status, search, "%" + search + "%").stream().map(AdminPortalRepository::normalized).toList();
+    }
+
+    public Map<String, Object> vendorForApplication(long applicationId) {
+        return jdbc.query("""
+                SELECT vendor.id, vendor.full_name, COALESCE(application.business_name, '') AS business_name
+                FROM vendor_applications application JOIN users vendor ON vendor.id = application.user_id
+                WHERE application.id = ? AND vendor.role = 'VENDOR' AND application.status <> 'DELETED'
+                """, (rs, row) -> Map.<String, Object>of("id", rs.getLong("id"),
+                "name", rs.getString("full_name"), "businessName", rs.getString("business_name")), applicationId)
+                .stream().findFirst().orElse(null);
+    }
+
+    public Map<String, Object> vendorVehicleStatistics(long vendorId) {
+        return normalized(jdbc.queryForMap("""
+                SELECT COUNT(*) AS total,
+                       COUNT(CASE WHEN UPPER(approval_status) = 'APPROVED' THEN 1 END) AS approved,
+                       COUNT(CASE WHEN UPPER(COALESCE(approval_status, 'PENDING')) = 'PENDING' THEN 1 END) AS pending,
+                       COUNT(CASE WHEN UPPER(approval_status) = 'REJECTED' THEN 1 END) AS rejected
+                FROM vehicles WHERE vendor_id = ?
+                """, vendorId));
+    }
+
+    public List<String> vendorVehicleCategories(long vendorId) {
+        return jdbc.queryForList("""
+                SELECT DISTINCT category FROM vehicles
+                WHERE vendor_id = ? AND category IS NOT NULL AND TRIM(category) <> ''
+                ORDER BY category
+                """, String.class, vendorId);
+    }
+
+    private static final String VENDOR_VEHICLE_FILTER = """
+                WHERE v.vendor_id = ?
+                  AND (? = '' OR UPPER(COALESCE(v.approval_status, 'PENDING')) = ?)
+                  AND (? = '' OR v.category = ?)
+                  AND (COALESCE(v.title, '') ILIKE ? OR v.registration_number ILIKE ?)
+                """;
+
+    public long vendorVehicleCount(long vendorId, String status, String category, String search) {
+        String pattern = "%" + search + "%";
+        return jdbc.queryForObject("SELECT COUNT(*) FROM vehicles v " + VENDOR_VEHICLE_FILTER,
+                Long.class, vendorId, status, status, category, category, pattern, pattern);
+    }
+
+    public List<Map<String, Object>> vendorVehicles(long vendorId, String status, String category, String search,
+                                                    int size, long offset) {
+        String pattern = "%" + search + "%";
+        return jdbc.queryForList(VEHICLE_LISTING + VENDOR_VEHICLE_FILTER + """
+                ORDER BY v.created_at DESC NULLS LAST, v.id DESC LIMIT ? OFFSET ?
+                """, vendorId, status, status, category, category, pattern, pattern, size, offset)
+                .stream().map(AdminPortalRepository::normalized).toList();
     }
 
     public int setVehicleStatus(long id, String status, String reason) {

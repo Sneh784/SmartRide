@@ -57,11 +57,9 @@ public class VendorWorkflowController {
             @Valid @RequestPart("application") VendorRegistrationRequest request,
             @RequestPart(value = "profileImage", required = false) MultipartFile profileImage,
             @RequestPart("identityProof") MultipartFile identityProof,
-            @RequestPart("panCard") MultipartFile panCard,
-            @RequestPart(value = "businessDocument", required = false) MultipartFile businessDocument,
-            @RequestPart("addressProof") MultipartFile addressProof) {
+            @RequestPart("panCard") MultipartFile panCard) {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.register(request, profileImage,
-                identityProof, panCard, businessDocument, addressProof));
+                identityProof, panCard));
     }
 
     @PostMapping("/auth/login")

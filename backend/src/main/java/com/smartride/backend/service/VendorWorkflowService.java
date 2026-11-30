@@ -66,8 +66,7 @@ public class VendorWorkflowService {
 
     @Transactional
     public Map<String, Object> register(VendorRegistrationRequest request, MultipartFile profileImage,
-                                        MultipartFile identityProof, MultipartFile panCard,
-                                        MultipartFile businessDocument, MultipartFile addressProof) {
+                                        MultipartFile identityProof, MultipartFile panCard) {
         String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
         String phone = normalizePhone(request.getMobileNumber());
         if (!request.isTermsAccepted() || !request.isVendorPoliciesAccepted()) {
@@ -82,8 +81,8 @@ public class VendorWorkflowService {
         if (phoneAlreadyRegistered(phone)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this mobile number already exists");
         }
-        if (identityProof == null || panCard == null || addressProof == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Identity proof, PAN card, and address proof are required");
+        if (identityProof == null || panCard == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Identity proof and PAN card are required");
         }
 
         Role vendorRole = roles.findByName(RoleName.VENDOR)
@@ -105,15 +104,10 @@ public class VendorWorkflowService {
         VendorApplication application = new VendorApplication();
         application.setApplicationNumber("SRV-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase(Locale.ROOT));
         application.setUser(savedUser);
-        application.setBusinessName(request.getBusinessName().trim());
-        application.setBusinessType(request.getBusinessType().trim());
-        application.setBusinessEmail(request.getBusinessEmail().trim().toLowerCase(Locale.ROOT));
-        application.setBusinessMobile(normalizePhone(request.getBusinessMobile()));
         application.setBusinessAddress(request.getBusinessAddress().trim());
         application.setCity(request.getCity().trim());
         application.setState(request.getState().trim());
         application.setPincode(request.getPincode().trim());
-        application.setRegistrationNumber(blankToNull(request.getRegistrationNumber()));
         application.setStatus("PENDING");
         application.setSubmittedAt(LocalDateTime.now());
         VendorApplication savedApplication = applications.saveAndFlush(application);
@@ -122,8 +116,6 @@ public class VendorWorkflowService {
         try {
             saveDocument(savedApplication, "IDENTITY_PROOF", identityProof, false, storedKeys);
             saveDocument(savedApplication, "PAN_CARD", panCard, false, storedKeys);
-            saveDocument(savedApplication, "ADDRESS_PROOF", addressProof, false, storedKeys);
-            saveDocument(savedApplication, "BUSINESS_REGISTRATION", businessDocument, false, storedKeys);
             saveDocument(savedApplication, "PROFILE_IMAGE", profileImage, true, storedKeys);
             addVendorNotification(savedUser.getId(), "Application submitted",
                     "Your SmartRide vendor application has been submitted and is pending admin review.");
@@ -248,15 +240,16 @@ public class VendorWorkflowService {
                 SELECT COUNT(*)
                 FROM vendor_applications application
                 JOIN users vendor ON vendor.id = application.user_id
-                WHERE 1 = 1
+                WHERE application.status <> 'DELETED'
                 """);
         StringBuilder itemsSql = new StringBuilder("""
                 SELECT application.id, vendor.id AS user_id, application.application_number, vendor.full_name,
                        vendor.email, vendor.phone, application.business_name, application.city,
-                       application.submitted_at, application.status
+                       application.submitted_at, application.status,
+                       (SELECT COUNT(*) FROM vehicles vehicle WHERE vehicle.vendor_id = vendor.id) AS total_vehicles
                 FROM vendor_applications application
                 JOIN users vendor ON vendor.id = application.user_id
-                WHERE 1 = 1
+                WHERE application.status <> 'DELETED'
                 """);
         List<Object> countArgs = new ArrayList<>();
         List<Object> itemsArgs = new ArrayList<>();
@@ -317,6 +310,7 @@ public class VendorWorkflowService {
                     item.put("city", row.get("city"));
                     item.put("submittedAt", row.get("submitted_at"));
                     item.put("status", row.get("status"));
+                    item.put("totalVehicles", row.get("total_vehicles"));
                     item.putAll(approvalEmails.status(((Number) row.get("user_id")).longValue(), "VENDOR"));
                     return item;
                 }).toList();
@@ -329,6 +323,7 @@ public class VendorWorkflowService {
     @Transactional(readOnly = true)
     public Map<String, Object> adminApplication(long id) {
         VendorApplication application = applications.findById(id)
+                .filter(record -> !"DELETED".equals(record.getStatus()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Vendor application not found"));
         return applicationDetails(application, true);
     }
@@ -349,6 +344,8 @@ public class VendorWorkflowService {
             if (!"APPROVED".equals(application.getStatus())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Only approved vendors can be suspended");
             }
+        } else if ("DELETED".equals(nextStatus)) {
+            if ("DELETED".equals(application.getStatus())) return;
         } else {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported vendor status transition");
         }
@@ -361,9 +358,11 @@ public class VendorWorkflowService {
         application.setStatus(nextStatus);
         application.setReviewedAt(LocalDateTime.now());
         application.setReviewedBy(admin);
-        application.setRejectionReason("REJECTED".equals(nextStatus) ? cleanedReason : null);
+        if (!"DELETED".equals(nextStatus)) {
+            application.setRejectionReason("REJECTED".equals(nextStatus) ? cleanedReason : null);
+            vendor.setApprovalReason("REJECTED".equals(nextStatus) ? cleanedReason : null);
+        }
         vendor.setApprovalStatus(nextStatus);
-        vendor.setApprovalReason("REJECTED".equals(nextStatus) ? cleanedReason : null);
         vendor.setActive("APPROVED".equals(nextStatus));
         users.save(vendor);
         applications.save(application);
@@ -372,6 +371,7 @@ public class VendorWorkflowService {
                 INSERT INTO admin_audit_log (admin_id, action, entity_type, entity_id, reason)
                 VALUES (?, ?, 'VENDOR_APPLICATION', ?, ?)
                 """, admin.getId(), nextStatus, application.getId(), cleanedReason);
+        if ("DELETED".equals(nextStatus)) return;
         String message = switch (nextStatus) {
             case "APPROVED" -> "Your SmartRide vendor application has been approved. You can now log in.";
             case "REJECTED" -> "Your SmartRide vendor application has been rejected. Reason: " + cleanedReason;
@@ -478,12 +478,14 @@ public class VendorWorkflowService {
     private Map<String, Object> applicationDetails(VendorApplication application, boolean admin) {
         Map<String, Object> result = applicationSummary(application);
         result.put("businessType", application.getBusinessType());
-        result.put("businessEmail", application.getBusinessEmail());
-        result.put("businessMobile", application.getBusinessMobile());
         result.put("businessAddress", application.getBusinessAddress());
         result.put("state", application.getState());
         result.put("pincode", application.getPincode());
-        result.put("registrationNumber", application.getRegistrationNumber());
+        if (admin) {
+            if (application.getBusinessEmail() != null) result.put("businessEmail", application.getBusinessEmail());
+            if (application.getBusinessMobile() != null) result.put("businessMobile", application.getBusinessMobile());
+            if (application.getRegistrationNumber() != null) result.put("registrationNumber", application.getRegistrationNumber());
+        }
         result.put("rejectionReason", application.getRejectionReason());
         result.put("reviewedAt", application.getReviewedAt());
         result.put("reviewedBy", application.getReviewedBy() == null ? null : application.getReviewedBy().getFullName());
