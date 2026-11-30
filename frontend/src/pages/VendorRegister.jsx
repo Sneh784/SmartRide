@@ -1,24 +1,25 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, BriefcaseBusiness, FileCheck2, MapPin, ShieldCheck, UploadCloud, UserRound } from 'lucide-react';
 import { vendorApi } from '../api/vendorApi';
 import PasswordInput from '../components/ui/PasswordInput';
 
 const initialForm = {
   fullName: '', email: '', mobileNumber: '', password: '', confirmPassword: '',
- city: '', state: '', pincode: '',
+  businessAddress: '', city: '', state: '', pincode: '',
   termsAccepted: false, vendorPoliciesAccepted: false,
 };
 
 const fileFields = [
-  ['profileImage', 'Profile image', true, true],
+  ['profileImage', 'Profile image', false, true],
   ['identityProof', 'Identity proof (Aadhaar or accepted ID)', true, false],
-  ['panCard', 'PAN card', false, false],
-  
+  ['panCard', 'PAN card', true, false],
 ];
+const inputClass = 'w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-100';
 
-function Field({ label, name, value, onChange, required = true, type = 'text', ...props }) {
+function Field({ label, name, value, onChange, required = true, type = 'text', className, ...props }) {
   return (
-    <label className="block">
+    <label className={className}>
       <span className="mb-1.5 block text-sm font-semibold text-slate-700">{label}{required && ' *'}</span>
       {type === 'password' ? (
         <PasswordInput
@@ -27,7 +28,7 @@ function Field({ label, name, value, onChange, required = true, type = 'text', .
           onChange={onChange}
           required={required}
           visibilityLabel={label.toLowerCase()}
-          className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm outline-none transition focus:border-[#FF6B00] focus:ring-2 focus:ring-orange-100"
+          className={inputClass}
           {...props}
         />
       ) : (
@@ -37,7 +38,7 @@ function Field({ label, name, value, onChange, required = true, type = 'text', .
           value={value}
           onChange={onChange}
           required={required}
-          className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm outline-none transition focus:border-[#FF6B00] focus:ring-2 focus:ring-orange-100"
+          className={inputClass}
           {...props}
         />
       )}
@@ -45,11 +46,16 @@ function Field({ label, name, value, onChange, required = true, type = 'text', .
   );
 }
 
-function Section({ title, children }) {
+function Section({ title, description, icon: Icon, children }) {
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
-      <h2 className="mb-5 text-lg font-bold text-slate-900">{title}</h2>
-      <div className="grid gap-4 sm:grid-cols-2">{children}</div>
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+      <div className="mb-5 flex items-start gap-3 border-b border-slate-100 pb-4">
+        <span className="shrink-0 rounded-xl bg-orange-50 p-2.5 text-orange-700"><Icon size={20} aria-hidden="true" /></span>
+        <div><h2 className="text-lg font-bold text-slate-900">{title}</h2>
+          {description && <p className="mt-1 text-sm text-slate-600">{description}</p>}
+        </div>
+      </div>
+      {children}
     </section>
   );
 }
@@ -76,7 +82,7 @@ export default function VendorRegister() {
       ? ['image/png', 'image/jpeg'].includes(file.type)
       : ['application/pdf', 'image/png', 'image/jpeg'].includes(file.type);
     if (!supportedType || file.size > 5 * 1024 * 1024) {
-      setError(`${event.target.labels[0]?.innerText || 'File'} must be a supported ${imageOnly ? 'PNG or JPG image' : 'PDF, PNG, or JPG'} no larger than 5 MB.`);
+      setError(`${event.target.getAttribute('aria-label') || 'File'} must be a supported ${imageOnly ? 'PNG or JPG image' : 'PDF, PNG, or JPG'} no larger than 5 MB.`);
       setFiles((current) => ({ ...current, [name]: null }));
       event.target.value = '';
       return;
@@ -120,42 +126,67 @@ export default function VendorRegister() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-8">
-        <p className="text-sm font-bold uppercase tracking-widest text-[#D95400]">Partner with SmartRide</p>
-        <h1 className="mt-2 text-3xl font-black text-slate-900 sm:text-4xl">Vendor registration</h1>
-        <p className="mt-3 max-w-2xl text-slate-600">Share your personal and business details. Your account will remain inactive until an administrator reviews your application.</p>
-      </div>
+    <div className="mx-auto max-w-5xl px-4 py-7 sm:px-6 sm:py-10 lg:px-8">
+      <header className="mb-6 overflow-hidden rounded-3xl border-l-4 border-[#FF6B00] bg-[#122039] px-6 py-7 text-white shadow-sm sm:px-9 sm:py-9">
+        <div className="flex flex-wrap items-start justify-between gap-5">
+          <div>
+            <h1 className="text-3xl font-black tracking-tight sm:text-4xl">Vendor registration</h1>
+            <p className="mt-3 flex max-w-xl items-start gap-2 text-sm leading-relaxed text-slate-200 sm:text-base">
+              <ShieldCheck size={18} className="mt-0.5 shrink-0 text-orange-300" aria-hidden="true" />
+              You can sign in after an administrator approves your application.
+            </p>
+          </div>
+          <BriefcaseBusiness size={42} className="hidden rounded-2xl bg-white/10 p-2 text-orange-300 sm:block" aria-hidden="true" />
+        </div>
+      </header>
       <form onSubmit={handleSubmit} className="space-y-5">
-        <Section title="Personal information">
-          <Field label="Full name" name="fullName" value={form.fullName} onChange={handleChange} autoComplete="name" />
-          <Field label="Email address" name="email" type="email" value={form.email} onChange={handleChange} autoComplete="email" />
-          <Field label="Mobile number" name="mobileNumber" type="tel" value={form.mobileNumber} onChange={handleChange} pattern="^\s*(?:\+?91[ \-]?)?[6-9](?:[ \-]?[0-9]){9}\s*$" title="Enter a valid Indian mobile number" autoComplete="tel" />
-          <Field label="Password" name="password" type="password" value={form.password} onChange={handleChange} autoComplete="new-password" />
-          <Field label="Confirm password" name="confirmPassword" type="password" value={form.confirmPassword} onChange={handleChange} autoComplete="new-password" />
-          <Field label="City" name="city" value={form.city} onChange={handleChange} />
-          <Field label="State" name="state" value={form.state} onChange={handleChange} />
-          <Field label="Pincode" name="pincode" value={form.pincode} onChange={handleChange} pattern="[0-9]{6}" title="Enter a six-digit pincode" />
+        <Section title="Account details" icon={UserRound}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Full name" name="fullName" value={form.fullName} onChange={handleChange} autoComplete="name" className="sm:col-span-2" />
+            <Field label="Email address" name="email" type="email" value={form.email} onChange={handleChange} autoComplete="email" />
+            <Field label="Mobile number" name="mobileNumber" type="tel" value={form.mobileNumber} onChange={handleChange} pattern="^\s*(?:\+?91[ \-]?)?[6-9](?:[ \-]?[0-9]){9}\s*$" title="Enter a valid Indian mobile number" autoComplete="tel" />
+            <Field label="Password" name="password" type="password" value={form.password} onChange={handleChange} autoComplete="new-password" aria-describedby="vendor-password-hint" />
+            <Field label="Confirm password" name="confirmPassword" type="password" value={form.confirmPassword} onChange={handleChange} autoComplete="new-password" />
+            <p id="vendor-password-hint" className="text-xs text-slate-600 sm:col-span-2">Use at least 8 characters with uppercase and lowercase letters, a number, and a symbol.</p>
+          </div>
         </Section>
 
-    
+        <Section title="Address details" icon={MapPin}>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="sm:col-span-3">
+              <span className="mb-1.5 block text-sm font-semibold text-slate-700">Address *</span>
+              <textarea name="businessAddress" required maxLength={1000} value={form.businessAddress} onChange={handleChange}
+                rows={3} autoComplete="street-address" placeholder="Street address and landmark" className={`${inputClass} resize-y`} />
+            </label>
+            <Field label="City" name="city" value={form.city} onChange={handleChange} autoComplete="address-level2" />
+            <Field label="State" name="state" value={form.state} onChange={handleChange} autoComplete="address-level1" />
+            <Field label="Pincode" name="pincode" value={form.pincode} onChange={handleChange} inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{6}" title="Enter a six-digit pincode" />
+          </div>
+        </Section>
 
-        <Section title="Identity and business documents">
-          <p className="text-sm text-slate-500 sm:col-span-2">Upload PDF, PNG, or JPG files. Each file must be 5 MB or smaller. Your profile image must be PNG or JPG. Files are stored privately and are only available to authorized administrators.</p>
+        <Section title="Identity documents" icon={FileCheck2} description="Upload files up to 5 MB each. Only authorized administrators can review them.">
+          <div className="grid gap-3 sm:grid-cols-3">
           {fileFields.map(([name, label, required, imageOnly]) => (
-            <label key={name} className="block">
-              <span className="mb-1.5 block text-sm font-semibold text-slate-700">{label}{required && ' *'}</span>
+            <label key={name} className="relative flex min-w-0 cursor-pointer flex-col rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 transition hover:border-orange-400 hover:bg-orange-50/50 focus-within:ring-2 focus-within:ring-orange-500">
+              <span className="mb-3 text-orange-700"><UploadCloud size={22} aria-hidden="true" /></span>
+              <span className="text-sm font-bold text-slate-900">{label}{required ? ' *' : ' (optional)'}</span>
+              <span id={`${name}-formats`} className="mt-1 text-xs text-slate-500">{imageOnly ? 'PNG or JPG' : 'PDF, PNG, or JPG'}</span>
               <input
                 type="file"
                 name={name}
                 required={required}
+                aria-label={label}
+                aria-describedby={`${name}-formats`}
                 accept={imageOnly ? 'image/png,image/jpeg' : 'application/pdf,image/png,image/jpeg'}
                 onChange={handleFile}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-orange-100 file:px-3 file:py-2 file:font-semibold file:text-[#B54700]"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
               />
-              {files[name] && <span className="mt-1 block truncate text-xs text-emerald-700">{files[name].name}</span>}
+              <span className="mt-3 truncate text-xs font-bold text-orange-800" aria-live="polite">
+                {files[name] ? files[name].name : 'Choose file'}
+              </span>
             </label>
           ))}
+          </div>
         </Section>
 
         <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
@@ -170,8 +201,8 @@ export default function VendorRegister() {
           {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
           <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-slate-500">Already applied? <Link to="/vendor/login" className="font-semibold text-[#D95400]">Vendor login</Link></p>
-            <button type="submit" disabled={loading} className="rounded-xl bg-[#FF6B00] px-6 py-3 font-bold text-white transition hover:bg-[#E85D00] disabled:cursor-not-allowed disabled:opacity-60">
-              {loading ? 'Submitting application…' : 'Submit application'}
+            <button type="submit" disabled={loading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#B54600] px-6 py-3 font-bold text-white transition hover:bg-[#963A00] disabled:cursor-not-allowed disabled:opacity-60">
+              {loading ? 'Submitting application…' : 'Submit application'} <ArrowRight size={17} aria-hidden="true" />
             </button>
           </div>
         </section>

@@ -19,7 +19,9 @@ function Status({ value }) {
   return <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${tone[status] || 'bg-slate-100 text-slate-700'}`}>{status.replaceAll('_', ' ')}</span>;
 }
 
-function VehiclePhoto({ id, mediaId, photoUrl, name, className, decorative = false }) {
+export { Status as VehicleApprovalStatus };
+
+export function VehiclePhoto({ id, mediaId, photoUrl, name, className, decorative = false }) {
   const [image, setImage] = useState(null);
   const [failedUrl, setFailedUrl] = useState(null);
   const remoteUrl = photoUrl?.startsWith('https://') && photoUrl !== failedUrl ? photoUrl : null;
@@ -182,7 +184,9 @@ export function AdminVehicleDetails() {
         : 'Vehicle status updated.');
   }
 
-  const back = <Link to={root} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-orange-700"><ArrowLeft size={16} />Back to vehicles</Link>;
+  const fromVendor = /^\d+$/.test(String(state?.vendorApplicationId ?? ''));
+  const back = <Link to={fromVendor ? `/admin/vendors/${state.vendorApplicationId}/vehicles` : root}
+    className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-orange-700"><ArrowLeft size={16} />{fromVendor ? 'Back to vendor vehicles' : 'Back to vehicles'}</Link>;
   if (result?.key !== key) return <div className="space-y-4">{back}<p role="status">Loading vehicle details…</p></div>;
   if (result.error) return <div className="space-y-4">{back}<p role="alert" className="text-red-700">{result.error}</p><button className={button} onClick={() => setAttempt(attempt + 1)}>Retry</button></div>;
 

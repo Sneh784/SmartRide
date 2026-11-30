@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -95,6 +96,12 @@ public class AdminVendorController {
     public ResponseEntity<Void> suspend(Authentication authentication, @PathVariable long id,
                                         @RequestBody(required = false) Map<String, String> request) {
         service.review(authentication.getName(), id, "SUSPENDED", request == null ? null : request.get("reason"));
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(Authentication authentication, @PathVariable long id) {
+        service.review(authentication.getName(), id, "DELETED", null);
         return ResponseEntity.noContent().build();
     }
 

@@ -171,6 +171,7 @@ public class DriverApplicationService {
                 FROM driver_applications d
                 JOIN users u ON u.id = d.user_id
                 WHERE u.role = 'DRIVER'
+                  AND COALESCE(u.approval_status, 'PENDING') <> 'DELETED'
                   AND (? = '' OR UPPER(COALESCE(u.approval_status, 'PENDING')) = ?)
                   AND (? = '' OR LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ?
                        OR LOWER(d.license_number) LIKE ? OR LOWER(d.application_number) LIKE ?)

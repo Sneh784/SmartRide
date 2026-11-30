@@ -17,14 +17,6 @@ public class VendorRegistrationRequest {
     private String password;
     @NotBlank
     private String confirmPassword;
-    @NotBlank @Size(max = 255)
-    private String businessName;
-    @NotBlank @Size(max = 100)
-    private String businessType;
-    @NotBlank @Email @Size(max = 255)
-    private String businessEmail;
-    @NotBlank @Pattern(regexp = "^\\s*(?:\\+?91[ -]?)?[6-9](?:[ -]?[0-9]){9}\\s*$")
-    private String businessMobile;
     @NotBlank @Size(max = 1000)
     private String businessAddress;
     @NotBlank @Size(max = 100)
@@ -33,8 +25,6 @@ public class VendorRegistrationRequest {
     private String state;
     @NotBlank @Pattern(regexp = "^[0-9]{6}$")
     private String pincode;
-    @Size(max = 100)
-    private String registrationNumber;
     private boolean termsAccepted;
     private boolean vendorPoliciesAccepted;
 
@@ -48,14 +38,6 @@ public class VendorRegistrationRequest {
     public void setPassword(String password) { this.password = password; }
     public String getConfirmPassword() { return confirmPassword; }
     public void setConfirmPassword(String confirmPassword) { this.confirmPassword = confirmPassword; }
-    public String getBusinessName() { return businessName; }
-    public void setBusinessName(String businessName) { this.businessName = businessName; }
-    public String getBusinessType() { return businessType; }
-    public void setBusinessType(String businessType) { this.businessType = businessType; }
-    public String getBusinessEmail() { return businessEmail; }
-    public void setBusinessEmail(String businessEmail) { this.businessEmail = businessEmail; }
-    public String getBusinessMobile() { return businessMobile; }
-    public void setBusinessMobile(String businessMobile) { this.businessMobile = businessMobile; }
     public String getBusinessAddress() { return businessAddress; }
     public void setBusinessAddress(String businessAddress) { this.businessAddress = businessAddress; }
     public String getCity() { return city; }
@@ -64,8 +46,6 @@ public class VendorRegistrationRequest {
     public void setState(String state) { this.state = state; }
     public String getPincode() { return pincode; }
     public void setPincode(String pincode) { this.pincode = pincode; }
-    public String getRegistrationNumber() { return registrationNumber; }
-    public void setRegistrationNumber(String registrationNumber) { this.registrationNumber = registrationNumber; }
     public boolean isTermsAccepted() { return termsAccepted; }
     public void setTermsAccepted(boolean termsAccepted) { this.termsAccepted = termsAccepted; }
     public boolean isVendorPoliciesAccepted() { return vendorPoliciesAccepted; }

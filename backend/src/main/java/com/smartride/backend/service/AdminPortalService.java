@@ -88,9 +88,12 @@ public class AdminPortalService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "Only pending driver accounts can be approved");
             }
-            User driver = userRepository.findById(userId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"));
-            approvalEmails.queue(driver, "DRIVER");
+            // The approval update holds the driver row lock until this transaction commits.
+            if ("NOT_SENT".equals(approvalEmails.status(userId, "DRIVER").get("emailStatus"))) {
+                User driver = userRepository.findById(userId)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found"));
+                approvalEmails.queue(driver, "DRIVER");
+            }
         } else if (repository.setUserStatus(userId, normalizedRole, status, reason) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found");
         }
@@ -99,6 +102,24 @@ public class AdminPortalService {
 
     public Map<String, Object> approvalEmailStatus(long userId, String role) {
         return approvalEmails.status(userId, role);
+    }
+
+    @Transactional
+    public void reactivateDriver(String actor, long userId) {
+        requireAdmin(actor);
+        if (repository.reactivateDriver(userId) == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only suspended drivers can be reactivated");
+        }
+        repository.audit(actor, "REACTIVATED", "DRIVER", userId, null);
+    }
+
+    @Transactional
+    public void deleteDriver(String actor, long userId) {
+        requireAdmin(actor);
+        if (repository.deleteDriver(userId) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Driver account not found");
+        }
+        repository.audit(actor, "DELETED", "DRIVER", userId, null);
     }
 
     @Transactional
@@ -118,6 +139,32 @@ public class AdminPortalService {
 
     public List<Map<String, Object>> vehicles(String status, String search) {
         return repository.vehicles(empty(status), empty(search));
+    }
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String, Object> vendorVehicles(long applicationId, String status, String category, String search,
+                                               int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid vehicle page or size");
+        }
+        String approval = empty(status).toUpperCase(Locale.ROOT);
+        if (!approval.isEmpty() && !Set.of("APPROVED", "PENDING", "REJECTED", "SUSPENDED").contains(approval)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid vehicle approval status");
+        }
+        Map<String, Object> vendor = repository.vendorForApplication(applicationId);
+        if (vendor == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Vendor application not found");
+
+        long vendorId = ((Number) vendor.get("id")).longValue();
+        String selectedCategory = empty(category);
+        String query = empty(search);
+        long total = repository.vendorVehicleCount(vendorId, approval, selectedCategory, query);
+        return Map.of(
+                "vendor", vendor,
+                "statistics", repository.vendorVehicleStatistics(vendorId),
+                "categories", repository.vendorVehicleCategories(vendorId),
+                "items", repository.vendorVehicles(vendorId, approval, selectedCategory, query, size, (long) page * size),
+                "totalElements", total,
+                "totalPages", (total + size - 1) / size);
     }
 
     @Transactional

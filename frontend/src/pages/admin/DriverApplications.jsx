@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowDownToLine, CircleAlert, LoaderCircle, Search } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDownToLine, CircleAlert, LoaderCircle, Search, Trash2 } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
 
 function Status({ value }) {
@@ -7,7 +7,14 @@ function Status({ value }) {
   const style = status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700'
     : status === 'REJECTED' || status === 'SUSPENDED' ? 'bg-red-50 text-red-700'
       : 'bg-amber-50 text-amber-800';
-  return <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${style}`}>{status}</span>;
+  return <span className={`inline-block max-w-full rounded-full px-2.5 py-1 text-xs font-bold ${style}`}>{status}</span>;
+}
+
+function DriverCell({ label, children, className = '' }) {
+  return <td role="cell" className={`block min-w-0 text-slate-700 [overflow-wrap:anywhere] 2xl:table-cell 2xl:px-3 2xl:py-4 ${className}`}>
+    <span aria-hidden="true" className="mb-1 block text-xs font-semibold text-slate-500 2xl:hidden">{label}</span>
+    {children}
+  </td>;
 }
 
 function RejectionDialog({ name, onCancel, onConfirm, busy }) {
@@ -39,6 +46,35 @@ function RejectionDialog({ name, onCancel, onConfirm, busy }) {
   );
 }
 
+function DeleteDriverDialog({ driver, error, busy, onCancel, onConfirm }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return <dialog ref={dialog} aria-labelledby="delete-driver-title" aria-describedby="delete-driver-description"
+    onCancel={(event) => { event.preventDefault(); if (!busy) onCancel(); }}
+    className="m-auto w-11/12 max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/50">
+    <form onSubmit={(event) => { event.preventDefault(); if (!busy) onConfirm(); }} aria-busy={busy}>
+      <div className="space-y-3 p-6">
+        <span className="inline-flex rounded-xl bg-red-50 p-3 text-red-700"><Trash2 size={22} aria-hidden="true" /></span>
+        <h2 id="delete-driver-title" className="text-xl font-bold">Delete {driver.name}?</h2>
+        <p id="delete-driver-description" className="text-sm text-slate-600">
+          This removes the driver from Driver Management and disables their account. Existing records are retained.
+        </p>
+        <p className="break-words rounded-xl bg-slate-50 px-4 py-3 text-sm font-semibold">{driver.application_number}</p>
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      </div>
+      <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
+        <button type="button" onClick={onCancel} disabled={busy} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-60">Cancel</button>
+        <button disabled={busy} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-bold text-white hover:bg-red-800 disabled:opacity-60">{busy ? 'Deleting…' : 'Delete driver'}</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
 export default function DriverApplications() {
   const [applications, setApplications] = useState([]);
   const [search, setSearch] = useState('');
@@ -48,6 +84,8 @@ export default function DriverApplications() {
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [rejecting, setRejecting] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [message, setMessage] = useState('');
 
   const loadApplications = useCallback(async () => {
     setLoading(true);
@@ -83,12 +121,15 @@ export default function DriverApplications() {
     return () => { active = false; };
   }, [search, status]);
 
-  const setApplicationStatus = async (application, nextStatus, reason) => {
+  const updateApplication = async (action, success) => {
     setActionLoading(true);
     setActionError('');
+    setMessage('');
     try {
-      await adminApi.setUserStatus('DRIVER', application.id, { status: nextStatus, reason });
+      await action();
       setRejecting(null);
+      setDeleting(null);
+      setMessage(success);
       await loadApplications();
     } catch (requestError) {
       setActionError(requestError?.response?.data?.message || requestError?.response?.data?.detail || 'Could not update the driver application.');
@@ -96,6 +137,9 @@ export default function DriverApplications() {
       setActionLoading(false);
     }
   };
+
+  const setApplicationStatus = (application, nextStatus, reason) =>
+    updateApplication(() => adminApi.setUserStatus('DRIVER', application.id, { status: nextStatus, reason }), '');
 
   const downloadDocument = async (application, type) => {
     setActionError('');
@@ -123,12 +167,12 @@ export default function DriverApplications() {
           <h1 className="mt-1 text-2xl font-extrabold text-slate-900 sm:text-3xl">Driver applications</h1>
           <p className="mt-2 text-sm text-slate-500">Verify driving credentials. Approved active drivers enter the eligible pool automatically.</p>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
           <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
             <Search size={17} className="text-slate-400" aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, email or license" className="w-full min-w-48 text-sm outline-none" />
+            <input aria-label="Search driver applications" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, email or license" className="w-full min-w-0 text-sm outline-none" />
           </label>
-          <select value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+          <select aria-label="Driver status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
             <option value="PENDING">Pending</option>
             <option value="">All statuses</option>
             <option value="APPROVED">Approved</option>
@@ -138,12 +182,13 @@ export default function DriverApplications() {
         </div>
       </div>
 
-      {(error || actionError) && (
+      {(error || (actionError && !deleting)) && (
         <div role="alert" className="mb-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           <CircleAlert size={17} aria-hidden="true" />
           {error || actionError}
         </div>
       )}
+      {message && <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{message}</p>}
 
       {loading ? (
         <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-slate-500">
@@ -154,36 +199,40 @@ export default function DriverApplications() {
           No driver applications match these filters.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-          <table className="w-full min-w-[1250px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>
-                {['Applicant', 'Contact', 'Location', 'License', 'Experience', 'Vehicle categories', 'Documents', 'Status', 'Review'].map((heading) => (
-                  <th key={heading} className="px-4 py-3 font-bold">{heading}</th>
+        <div className="2xl:rounded-2xl 2xl:border 2xl:border-slate-200 2xl:bg-white 2xl:shadow-sm">
+          <table role="table" aria-label="Driver applications" className="block w-full text-left text-sm 2xl:table 2xl:table-fixed">
+            <thead role="rowgroup" className="sr-only bg-slate-50 text-xs uppercase tracking-wide text-slate-500 2xl:not-sr-only">
+              <tr role="row">
+                {[
+                  ['Applicant', 'w-[12%]'], ['Contact', 'w-[17%]'], ['Location', 'w-[10%]'],
+                  ['License', 'w-[10%]'], ['Experience', 'w-[8%]'], ['Vehicle categories', 'w-[11%]'],
+                  ['Documents', 'w-[11%]'], ['Status', 'w-[9%]'], ['Review', 'w-[12%]'],
+                ].map(([heading, width]) => (
+                  <th key={heading} role="columnheader" scope="col" className={`px-3 py-3 font-bold [overflow-wrap:anywhere] ${width}`}>{heading}</th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody role="rowgroup" className="grid gap-3 2xl:table-row-group 2xl:divide-y 2xl:divide-slate-100">
               {applications.map((application) => {
                 const currentStatus = String(application.status || '').toUpperCase();
                 return (
-                  <tr key={application.id} className="align-top hover:bg-slate-50/70">
-                    <td className="px-4 py-4">
+                  <tr key={application.id} role="row" className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-200 bg-white p-4 align-top shadow-sm sm:grid-cols-3 2xl:table-row 2xl:border-0 2xl:p-0 2xl:shadow-none 2xl:hover:bg-slate-50/70">
+                    <DriverCell label="Applicant" className="col-span-2 border-b border-slate-100 pb-3 sm:col-span-3 2xl:border-0">
                       <p className="font-semibold text-slate-900">{application.name}</p>
                       <p className="mt-1 text-xs text-slate-500">{application.application_number}</p>
-                    </td>
-                    <td className="px-4 py-4 text-slate-700">
+                    </DriverCell>
+                    <DriverCell label="Contact">
                       <p>{application.email}</p>
                       <p className="mt-1">{application.phone}</p>
-                    </td>
-                    <td className="px-4 py-4 text-slate-700">{application.city}, {application.state}</td>
-                    <td className="px-4 py-4 text-slate-700">
+                    </DriverCell>
+                    <DriverCell label="Location">{application.city}, {application.state}</DriverCell>
+                    <DriverCell label="License">
                       <p>{application.license_number}</p>
                       <p className="mt-1 text-xs text-slate-500">Expires {application.license_expiry_date}</p>
-                    </td>
-                    <td className="px-4 py-4 text-slate-700">{application.experience_years} years</td>
-                    <td className="max-w-56 whitespace-normal px-4 py-4 text-slate-700">{application.vehicle_categories}</td>
-                    <td className="px-4 py-4">
+                    </DriverCell>
+                    <DriverCell label="Experience">{application.experience_years} years</DriverCell>
+                    <DriverCell label="Vehicle categories">{application.vehicle_categories}</DriverCell>
+                    <DriverCell label="Documents">
                       <div className="flex flex-col items-start gap-2">
                         {application.profile_photo_original_name && (
                           <button onClick={() => downloadDocument(application, 'PHOTO')} className="inline-flex items-center gap-1 text-xs font-bold text-[#B54700] hover:underline">
@@ -197,13 +246,18 @@ export default function DriverApplications() {
                           <ArrowDownToLine size={14} aria-hidden="true" />Identity proof
                         </button>
                       </div>
-                    </td>
-                    <td className="px-4 py-4"><Status value={application.status} /></td>
-                    <td className="px-4 py-4">
-                      <div className="flex min-w-36 flex-wrap gap-2">
-                        {(currentStatus === 'PENDING' || currentStatus === 'REJECTED' || currentStatus === 'SUSPENDED') && (
+                    </DriverCell>
+                    <DriverCell label="Status"><Status value={application.status} /></DriverCell>
+                    <DriverCell label="Review" className="col-span-2 border-t border-slate-100 pt-3 sm:col-span-3 2xl:border-0">
+                      <div className="flex flex-wrap gap-2">
+                        {currentStatus === 'PENDING' && (
                           <button disabled={actionLoading} onClick={() => setApplicationStatus(application, 'APPROVED')} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 disabled:opacity-60">
-                            {currentStatus === 'PENDING' ? 'Approve' : 'Reactivate'}
+                            Approve
+                          </button>
+                        )}
+                        {currentStatus === 'SUSPENDED' && (
+                          <button disabled={actionLoading} onClick={() => updateApplication(() => adminApi.reactivateDriver(application.id), 'Driver reactivated.')} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 disabled:opacity-60">
+                            Reactivate
                           </button>
                         )}
                         {currentStatus === 'PENDING' && (
@@ -216,9 +270,13 @@ export default function DriverApplications() {
                             Suspend
                           </button>
                         )}
+                        <button type="button" disabled={actionLoading} onClick={() => { setActionError(''); setDeleting(application); }}
+                          aria-label={`Delete driver ${application.name}`} className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60">
+                          <Trash2 size={14} aria-hidden="true" />Delete
+                        </button>
                       </div>
                       {application.approval_reason && <p className="mt-2 max-w-48 text-xs text-slate-500">{application.approval_reason}</p>}
-                    </td>
+                    </DriverCell>
                   </tr>
                 );
               })}
@@ -235,6 +293,9 @@ export default function DriverApplications() {
           onConfirm={(reason) => setApplicationStatus(rejecting, 'REJECTED', reason)}
         />
       )}
+      {deleting && <DeleteDriverDialog driver={deleting} error={actionError} busy={actionLoading}
+        onCancel={() => { setDeleting(null); setActionError(''); }}
+        onConfirm={() => updateApplication(() => adminApi.deleteDriver(deleting.id), 'Driver deleted.')} />}
     </div>
   );
 }

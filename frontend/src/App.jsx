@@ -34,6 +34,7 @@ import AdminLayout from './components/admin/AdminLayout';
 import RequireAdmin from './routes/RequireAdmin';
 import AdminWorkspace from './pages/admin/AdminWorkspace';
 import AdminVehicles, { AdminVehicleDetails } from './pages/admin/AdminVehicles';
+import AdminVendorVehicles from './pages/admin/AdminVendorVehicles';
 import AdminDriverApplications from './pages/admin/DriverApplications';
 import { ToastProvider } from './components/ui/ToastProvider';
 
@@ -152,6 +153,7 @@ function App() {
                 <Route path="dashboard" element={<AdminWorkspace />} />
                 <Route path="vendors" element={<AdminWorkspace />} />
                 <Route path="vendors/:status" element={<AdminWorkspace />} />
+                <Route path="vendors/:applicationId/vehicles" element={<AdminVendorVehicles />} />
                 <Route path="drivers" element={<AdminDriverApplications />} />
                 <Route path="customers" element={<AdminWorkspace />} />
                 <Route path="fleet-managers" element={<AdminWorkspace />} />

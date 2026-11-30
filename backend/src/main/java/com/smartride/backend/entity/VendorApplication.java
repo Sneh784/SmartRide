@@ -26,16 +26,16 @@ public class VendorApplication {
     @JoinColumn(name = "user_id", nullable = false, unique = true)
     private User user;
 
-    @Column(name = "business_name", nullable = false)
+    @Column(name = "business_name", insertable = false, updatable = false)
     private String businessName;
 
-    @Column(name = "business_type", nullable = false)
+    @Column(name = "business_type", insertable = false, updatable = false)
     private String businessType;
 
-    @Column(name = "business_email", nullable = false)
+    @Column(name = "business_email", insertable = false, updatable = false)
     private String businessEmail;
 
-    @Column(name = "business_mobile", nullable = false)
+    @Column(name = "business_mobile", insertable = false, updatable = false)
     private String businessMobile;
 
     @Column(name = "business_address", nullable = false, length = 1000)
@@ -50,7 +50,7 @@ public class VendorApplication {
     @Column(nullable = false, length = 12)
     private String pincode;
 
-    @Column(name = "registration_number")
+    @Column(name = "registration_number", insertable = false, updatable = false)
     private String registrationNumber;
 
     @Column(nullable = false, length = 30)
@@ -75,13 +75,9 @@ public class VendorApplication {
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
     public String getBusinessName() { return businessName; }
-    public void setBusinessName(String businessName) { this.businessName = businessName; }
     public String getBusinessType() { return businessType; }
-    public void setBusinessType(String businessType) { this.businessType = businessType; }
     public String getBusinessEmail() { return businessEmail; }
-    public void setBusinessEmail(String businessEmail) { this.businessEmail = businessEmail; }
     public String getBusinessMobile() { return businessMobile; }
-    public void setBusinessMobile(String businessMobile) { this.businessMobile = businessMobile; }
     public String getBusinessAddress() { return businessAddress; }
     public void setBusinessAddress(String businessAddress) { this.businessAddress = businessAddress; }
     public String getCity() { return city; }
@@ -91,7 +87,6 @@ public class VendorApplication {
     public String getPincode() { return pincode; }
     public void setPincode(String pincode) { this.pincode = pincode; }
     public String getRegistrationNumber() { return registrationNumber; }
-    public void setRegistrationNumber(String registrationNumber) { this.registrationNumber = registrationNumber; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public String getRejectionReason() { return rejectionReason; }

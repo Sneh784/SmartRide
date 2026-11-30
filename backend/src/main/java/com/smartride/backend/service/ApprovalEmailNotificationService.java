@@ -96,7 +96,8 @@ public class ApprovalEmailNotificationService {
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """, notificationId);
-            LOGGER.warn("Approval email delivery failed for notification {} ({})", notificationId, type);
+            LOGGER.error("Approval email delivery failed for notification {} ({}): {}",
+                    notificationId, type, exception.getClass().getSimpleName());
         }
         return status(notificationId);
     }

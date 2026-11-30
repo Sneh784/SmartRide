@@ -36,10 +36,9 @@ Applications create inactive driver accounts with `PENDING` approval status. The
 
 `POST /api/vendor/auth/register` is public and accepts `multipart/form-data`:
 
-- `application`: JSON with personal and business contact details, password, city/state/pincode, and accepted terms/policies.
-- `identityProof`, `panCard`, and `addressProof`: required PDF, PNG, or JPG files.
+- `application` contains JSON with personal contact details, password, business address, city, state, pincode, and acceptance of the terms and vendor policies.
+- `identityProof` and `panCard` are required PDF, PNG, or JPG files.
 - `profileImage`: optional PNG or JPG image.
-- `businessDocument`: optional business registration PDF, PNG, or JPG.
 
 Each file is limited to 5 MB and stored privately. Applications remain pending until an administrator approves them. Configure `SMARTRIDE_VENDOR_UPLOAD_DIR` to choose a private upload location.
 

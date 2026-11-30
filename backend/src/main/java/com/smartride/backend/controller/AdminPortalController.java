@@ -7,6 +7,7 @@ import com.smartride.backend.service.AdminPortalService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,6 +32,28 @@ public class AdminPortalController {
     @GetMapping("/dashboard")
     public Map<String, Object> dashboard(@RequestParam(defaultValue = "month") String period) {
         return service.dashboard(period);
+    }
+
+    @PutMapping("/drivers/{id}/reactivate")
+    public ResponseEntity<Void> reactivateDriver(Authentication authentication, @PathVariable long id) {
+        service.reactivateDriver(authentication.getName(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/drivers/{id}")
+    public ResponseEntity<Void> deleteDriver(Authentication authentication, @PathVariable long id) {
+        service.deleteDriver(authentication.getName(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/vendors/{applicationId}/vehicles")
+    public Map<String, Object> vendorVehicles(@PathVariable long applicationId,
+                                              @RequestParam(defaultValue = "") String status,
+                                              @RequestParam(defaultValue = "") String category,
+                                              @RequestParam(defaultValue = "") String search,
+                                              @RequestParam(defaultValue = "0") int page,
+                                              @RequestParam(defaultValue = "12") int size) {
+        return service.vendorVehicles(applicationId, status, category, search, page, size);
     }
 
     @GetMapping("/users/{role}")
