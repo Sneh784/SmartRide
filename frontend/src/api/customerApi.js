@@ -3,6 +3,7 @@ import axiosInstance from './axiosInstance';
 export const customerApi = {
   dashboard: () => axiosInstance.get('/customer/dashboard'),
   bookings: () => axiosInstance.get('/customer/bookings'),
+  driverPhoto: (id) => axiosInstance.get(`/bookings/${id}/driver-photo`, { responseType: 'blob' }),
   activeRentals: () => axiosInstance.get('/customer/active-rentals'),
   bookingHistory: () => axiosInstance.get('/customer/booking-history'),
   profile: () => axiosInstance.get('/customer/profile'),
@@ -15,6 +16,7 @@ export const customerApi = {
   removeWishlist: (vehicleId) => axiosInstance.delete(`/customer/wishlist/${vehicleId}`),
   kyc: () => axiosInstance.get('/customer/kyc'),
   submitKyc: (formData) => axiosInstance.post('/customer/kyc', formData),
+  kycDocument: (documentCategory) => axiosInstance.get(`/customer/kyc/${documentCategory}/document`, { responseType: 'blob' }),
   reviewBooking: (bookingId, payload) => axiosInstance.post(`/customer/bookings/${bookingId}/review`, payload),
   notifications: () => axiosInstance.get('/customer/notifications'),
   markNotificationRead: (id) => axiosInstance.post(`/customer/notifications/${id}/read`),

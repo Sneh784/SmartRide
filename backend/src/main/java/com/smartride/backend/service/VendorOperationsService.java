@@ -98,16 +98,28 @@ public class VendorOperationsService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> vehicle(String email, long vehicleId) {
-        User vendor = requireApprovedVendor(email);
+        return vehicleDetails(vehicleId, requireApprovedVendor(email).getId());
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> adminVehicle(long vehicleId) {
+        return vehicleDetails(vehicleId, null);
+    }
+
+    private Map<String, Object> vehicleDetails(long vehicleId, Long vendorId) {
+        String scope = vendorId == null ? "" : " AND vendor_id = ?";
+        Object[] args = vendorId == null ? new Object[]{vehicleId} : new Object[]{vehicleId, vendorId};
         try {
             return normalized(jdbc.queryForMap("""
                     SELECT id, category, subcategory, title, brand, model, "year", registration_number, color,
                            fuel_type, transmission, seating_capacity, mileage, features, daily_rate, hourly_rate,
                            security_deposit, km_limit_per_day, extra_km_charge, with_driver_rate,
                            city, location, availability_status, approval_status,
-                           approval_reason, description, created_at
-                    FROM vehicles WHERE id = ? AND vendor_id = ?
-                    """, vehicleId, vendor.getId()));
+                           approval_reason, description, created_at, vendor_id, operational_status, rating,
+                           with_driver_available, without_driver_available,
+                           (SELECT full_name FROM users WHERE users.id = vehicles.vendor_id) AS vendor_name
+                    FROM vehicles WHERE id = ?
+                    """ + scope, args));
         } catch (org.springframework.dao.EmptyResultDataAccessException exception) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Vehicle not found");
         }
@@ -115,7 +127,31 @@ public class VendorOperationsService {
 
     @Transactional
     public Map<String, Object> createVehicle(String email, VendorVehicleRequest request) {
-        long vendorId = requireApprovedVendor(email).getId();
+        return insertVehicle(requireApprovedVendor(email).getId(), request);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> eligibleVehicleVendors() {
+        return normalizedRows(jdbc.queryForList("""
+                SELECT id, full_name AS name, email FROM users
+                WHERE role = 'VENDOR' AND is_active = TRUE AND UPPER(approval_status) = 'APPROVED'
+                ORDER BY full_name, id
+                """));
+    }
+
+    @Transactional
+    public Map<String, Object> createAdminVehicle(long vendorId, VendorVehicleRequest request) {
+        if (jdbc.queryForList("""
+                SELECT id FROM users WHERE id = ? AND role = 'VENDOR'
+                  AND is_active = TRUE AND UPPER(approval_status) = 'APPROVED'
+                FOR UPDATE
+                """, Long.class, vendorId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an active, approved vendor");
+        }
+        return insertVehicle(vendorId, request);
+    }
+
+    private Map<String, Object> insertVehicle(long vendorId, VendorVehicleRequest request) {
         String insert = """
                 INSERT INTO vehicles (
                     vendor_id, category, subcategory, title, brand, model, "year", registration_number, color,
@@ -154,43 +190,70 @@ public class VendorOperationsService {
                 INSERT INTO vendor_notifications (user_id, title, message)
                 VALUES (?, 'Vehicle submitted for review', ?)
                 """, vendorId, request.title().trim() + " has been submitted for admin approval.");
-        return vehicle(email, id);
+        return vehicleDetails(id, vendorId);
     }
 
     @Transactional
     public Map<String, Object> updateVehicle(String email, long vehicleId, VendorVehicleRequest request) {
-        long vendorId = requireApprovedVendor(email).getId();
+        return saveVehicle(vehicleId, requireApprovedVendor(email).getId(), request);
+    }
+
+    @Transactional
+    public Map<String, Object> updateAdminVehicle(long vehicleId, VendorVehicleRequest request) {
+        return saveVehicle(vehicleId, null, request);
+    }
+
+    private Map<String, Object> saveVehicle(long vehicleId, Long vendorId, VendorVehicleRequest request) {
+        String vendorReview = vendorId == null ? "" : """
+                , approval_status = 'PENDING', approval_reason = NULL, availability_status = 'UNAVAILABLE'
+                """;
+        String vendorScope = vendorId == null ? "" : """
+                AND UPPER(COALESCE(approval_status, 'PENDING')) IN ('PENDING', 'REJECTED')
+                """;
         int updated = jdbc.update("""
                 UPDATE vehicles SET category = ?, subcategory = ?, title = ?, brand = ?, model = ?, "year" = ?,
                     registration_number = ?, color = ?, fuel_type = ?, transmission = ?, seating_capacity = ?,
                     mileage = ?, features = ?, daily_rate = ?, hourly_rate = ?, security_deposit = ?,
                     km_limit_per_day = ?, extra_km_charge = ?, with_driver_rate = ?,
-                    city = ?, location = ?, description = ?, approval_status = 'PENDING',
-                    approval_reason = NULL, availability_status = 'UNAVAILABLE'
-                WHERE id = ? AND vendor_id = ?
-                  AND UPPER(COALESCE(approval_status, 'PENDING')) IN ('PENDING', 'REJECTED')
-                """, request.category().trim(), blankToNull(request.subcategory()), request.title().trim(),
+                    city = ?, location = ?, description = ? %s
+                WHERE id = ? AND (CAST(? AS BIGINT) IS NULL OR vendor_id = ?) %s
+                """.formatted(vendorReview, vendorScope), request.category().trim(), blankToNull(request.subcategory()), request.title().trim(),
                 request.brand().trim(), request.model().trim(), request.year(),
                 blankToNull(request.registrationNumber()), blankToNull(request.color()), blankToNull(request.fuelType()),
                 blankToNull(request.transmission()), request.seatingCapacity(), request.mileage(),
                 blankToNull(request.features()), request.dailyRate(), request.hourlyRate(), request.securityDeposit(),
                 request.kmLimitPerDay(), request.extraKmCharge(), request.withDriverRate(),
                 request.city().trim(), request.location().trim(),
-                blankToNull(request.description()), vehicleId, vendorId);
+                blankToNull(request.description()), vehicleId, vendorId, vendorId);
         if (updated == 0) {
-            if (!ownsVehicle(vendorId, vehicleId)) {
+            if (vendorId == null || !ownsVehicle(vendorId, vehicleId)) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Vehicle not found");
             }
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Only pending or rejected vehicles can be edited and resubmitted");
         }
-        return vehicle(email, vehicleId);
+        return vehicleDetails(vehicleId, vendorId);
     }
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> vehicleMedia(String email, long vehicleId) {
         long vendorId = requireApprovedVendor(email).getId();
         requireOwnedVehicle(vendorId, vehicleId);
+        return listVehicleMedia(vehicleId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> adminVehicleMedia(long vehicleId) {
+        adminVehicle(vehicleId);
+        return listVehicleMedia(vehicleId).stream().map(media -> {
+            if (!"PHOTO".equals(media.get("media_type"))) media.remove("secure_url");
+            media.remove("cloudinary_public_id");
+            media.remove("download_url");
+            return media;
+        }).toList();
+    }
+
+    private List<Map<String, Object>> listVehicleMedia(long vehicleId) {
         return normalizedRows(jdbc.queryForList("""
                 SELECT id, media_type, original_name, content_type, uploaded_at, secure_url, cloudinary_public_id,
                        '/api/vendor/vehicles/' || vehicle_id || '/media/' || id AS download_url
@@ -207,8 +270,31 @@ public class VendorOperationsService {
                                                         List<MultipartFile> insuranceDocuments,
                                                         List<MultipartFile> pucDocuments) {
         long vendorId = requireApprovedVendor(email).getId();
-        requireOwnedVehicle(vendorId, vehicleId);
+        lockVehicle(vehicleId, vendorId);
+        return saveVehicleMedia(vehicleId, photos, registrationDocuments, insuranceDocuments, pucDocuments, false);
+    }
 
+    @Transactional
+    public void uploadAdminVehicleMedia(long vehicleId, List<MultipartFile> photos,
+                                        List<MultipartFile> registrationDocuments,
+                                        List<MultipartFile> insuranceDocuments, List<MultipartFile> pucDocuments) {
+        lockVehicle(vehicleId, null);
+        saveVehicleMedia(vehicleId, photos, registrationDocuments, insuranceDocuments, pucDocuments, true);
+    }
+
+    private void lockVehicle(long vehicleId, Long vendorId) {
+        if (jdbc.queryForList("""
+                SELECT id FROM vehicles WHERE id = ? AND (CAST(? AS BIGINT) IS NULL OR vendor_id = ?)
+                FOR UPDATE
+                """, Long.class, vehicleId, vendorId, vendorId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Vehicle not found");
+        }
+    }
+
+    private List<Map<String, Object>> saveVehicleMedia(long vehicleId, List<MultipartFile> photos,
+                                                       List<MultipartFile> registrationDocuments,
+                                                       List<MultipartFile> insuranceDocuments,
+                                                       List<MultipartFile> pucDocuments, boolean localStorage) {
         Map<String, List<MultipartFile>> uploads = new LinkedHashMap<>();
         uploads.put("PHOTO", nonEmpty(photos));
         uploads.put("REGISTRATION", nonEmpty(registrationDocuments));
@@ -241,11 +327,17 @@ public class VendorOperationsService {
                         String.class, vehicleId, type));
                 for (MultipartFile file : files) {
                     try {
+                        if (localStorage) {
+                            var stored = storage.store(file, "PHOTO".equals(type));
+                            staged.add(new StagedMedia(type, safeOriginalName(file), stored.key(),
+                                    stored.contentType(), null));
+                            continue;
+                        }
                         String folder = "PHOTO".equals(type)
                                 ? "smartride/vehicles/photos" : "smartride/vehicles/documents";
                         CloudinaryImageStorage.StoredAsset stored = cloudinaryImages.store(file, folder, "PHOTO".equals(type));
                         staged.add(new StagedMedia(type, stored.originalName(), "cloudinary:" + stored.resourceType() + ":" + stored.publicId(),
-                                stored.contentType(), stored.secureUrl(), stored.resourceType()));
+                                stored.contentType(), stored.secureUrl()));
                     } catch (IllegalArgumentException exception) {
                         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage(), exception);
                     }
@@ -282,13 +374,18 @@ public class VendorOperationsService {
                 if (status != STATUS_COMMITTED) deleteStoredFiles(newKeys);
             }
         });
-        return vehicleMedia(email, vehicleId);
+        return listVehicleMedia(vehicleId);
     }
 
     @Transactional(readOnly = true)
     public VehicleMediaFile vehicleMediaFile(String email, long vehicleId, long mediaId) {
         long vendorId = requireApprovedVendor(email).getId();
         requireOwnedVehicle(vendorId, vehicleId);
+        return adminVehicleMediaFile(vehicleId, mediaId);
+    }
+
+    @Transactional(readOnly = true)
+    public VehicleMediaFile adminVehicleMediaFile(long vehicleId, long mediaId) {
         try {
             Map<String, Object> media = normalized(jdbc.queryForMap("""
                     SELECT storage_key, original_name, content_type, cloudinary_public_id, secure_url
@@ -303,9 +400,22 @@ public class VendorOperationsService {
     }
 
     @Transactional
+    public void deleteAdminVehicleMedia(long vehicleId, long mediaId) {
+        lockVehicle(vehicleId, null);
+        VehicleMediaFile media = adminVehicleMediaFile(vehicleId, mediaId);
+        jdbc.update("DELETE FROM vehicle_media WHERE id = ? AND vehicle_id = ?", mediaId, vehicleId);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                deleteStoredFiles(List.of(media.storageKey()));
+            }
+        });
+    }
+
+    @Transactional
     public void deleteVehicleMedia(String email, long vehicleId, long mediaId) {
         long vendorId = requireApprovedVendor(email).getId();
-        requireOwnedVehicle(vendorId, vehicleId);
+        lockVehicle(vehicleId, vendorId);
         Map<String, Object> row;
         try {
             row = normalized(jdbc.queryForMap("SELECT storage_key, cloudinary_public_id, content_type FROM vehicle_media WHERE id = ? AND vehicle_id = ?",
@@ -375,12 +485,76 @@ public class VendorOperationsService {
     }
 
     @Transactional
+    public Map<String, Object> recordHandover(String email, long bookingId, boolean returning) {
+        long vendorId = requireApprovedVendor(email).getId();
+        jdbc.queryForList("""
+                SELECT v.id FROM vehicles v JOIN bookings b ON b.vehicle_id = v.id
+                WHERE b.id = ? AND v.vendor_id = ? FOR UPDATE OF v
+                """, Long.class, bookingId, vendorId);
+        Map<String, Object> booking = jdbc.queryForList("""
+                SELECT b.status, b.payment_status, b.vehicle_id, b.customer_id, b.booking_type,
+                       b.pickup_date <= LOCALTIMESTAMP AND b.return_date > LOCALTIMESTAMP AS pickup_open
+                FROM bookings b JOIN vehicles v ON v.id = b.vehicle_id
+                WHERE b.id = ? AND v.vendor_id = ?
+                FOR UPDATE OF b
+                """, bookingId, vendorId).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+        String status = String.valueOf(booking.get("status")).toUpperCase(Locale.ROOT);
+        String next = returning ? "RETURNED" : "ACTIVE";
+        if (next.equals(status)) return Map.of("bookingId", bookingId, "status", status);
+        if (returning) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM fleet_vehicle_assignments
+                        WHERE booking_id = ? AND status IN ('ACCEPTED','ASSIGNED','IN_PROGRESS')
+                          AND trip_started_at IS NOT NULL AND trip_finished_at IS NULL)
+                    """, Boolean.class, bookingId))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "The driver must complete the active trip");
+            }
+            if (!Set.of("ACTIVE", "IN_PROGRESS").contains(status)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Only active rentals can be returned");
+            }
+            jdbc.update("UPDATE bookings SET status = 'RETURNED', returned_at = LOCALTIMESTAMP WHERE id = ?", bookingId);
+        } else {
+            if (!"CONFIRMED".equals(status) || !"PAID".equalsIgnoreCase(String.valueOf(booking.get("payment_status")))
+                    || !Boolean.TRUE.equals(booking.get("pickup_open"))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Pickup requires a paid, confirmed booking in its pickup window");
+            }
+            boolean needsDriver = "WITH_DRIVER".equalsIgnoreCase(String.valueOf(booking.get("booking_type")));
+            if (needsDriver && !Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM fleet_vehicle_assignments a JOIN users d ON d.id = a.driver_id
+                        JOIN driver_applications da ON da.user_id = a.driver_id
+                        WHERE a.booking_id = ? AND a.status IN ('ACCEPTED','ASSIGNED','IN_PROGRESS') AND d.is_active
+                          AND d.role = 'DRIVER' AND d.approval_status = 'APPROVED'
+                          AND da.license_expiry_date >= CURRENT_DATE
+                    )
+                    """, Boolean.class, bookingId))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking requires an eligible assigned driver");
+            }
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM bookings WHERE vehicle_id = ? AND id <> ?
+                                       AND UPPER(status) IN ('ACTIVE','IN_PROGRESS'))
+                        OR EXISTS (SELECT 1 FROM fleet_maintenance_records WHERE vehicle_id = ?
+                                       AND (status = 'IN_PROGRESS' OR status = 'SCHEDULED' AND scheduled_at <= LOCALTIMESTAMP))
+                    """, Boolean.class, booking.get("vehicle_id"), bookingId, booking.get("vehicle_id")))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "The vehicle is currently rented or under maintenance");
+            }
+            jdbc.update("UPDATE bookings SET status = 'ACTIVE', picked_up_at = LOCALTIMESTAMP WHERE id = ?", bookingId);
+        }
+        jdbc.update("""
+                INSERT INTO customer_notifications (customer_id, title, message) VALUES (?, ?, ?)
+                """, booking.get("customer_id"), returning ? "Vehicle returned" : "Rental started",
+                "Booking #" + bookingId + (returning ? " has been returned." : " is now active."));
+        return Map.of("bookingId", bookingId, "status", next);
+    }
+
+    @Transactional
     public Map<String, Object> reviewBooking(String email, long bookingId, String decision, String reason) {
         long vendorId = requireApprovedVendor(email).getId();
         Map<String, Object> booking;
         try {
             booking = normalized(jdbc.queryForMap("""
-                    SELECT b.id, b.status, b.pickup_date, b.return_date, b.customer_id,
+                    SELECT b.id, b.status, b.booking_type, b.pickup_date, b.return_date, b.customer_id,
                            v.id AS vehicle_id, v.title AS vehicle_name,
                            UPPER(COALESCE(v.approval_status, 'PENDING')) AS vehicle_approval
                     FROM bookings b
@@ -406,6 +580,7 @@ public class VendorOperationsService {
         }
 
         if ("CONFIRMED".equals(normalizedDecision)) {
+            BookingKyc.requireDocumentsUploaded(jdbc, booking.get("booking_type"), booking.get("customer_id"));
             if (!"APPROVED".equals(booking.get("vehicle_approval"))) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "A booking can only be confirmed for an approved vehicle");
@@ -510,7 +685,7 @@ public class VendorOperationsService {
     private List<Map<String, Object>> bookings(long vendorId, String status, int limit) {
         String normalized = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
         StringBuilder sql = new StringBuilder("""
-                SELECT b.id, b.status, b.amount, b.booking_type, b.pickup_date, b.return_date,
+                SELECT b.id, b.status, b.payment_status, b.amount, b.booking_type, b.pickup_date, b.return_date,
                        b.pickup_location, b.created_at, b.vendor_rejection_reason,
                        v.id AS vehicle_id, v.title AS vehicle_name,
                        c.full_name AS customer_name
@@ -619,8 +794,11 @@ public class VendorOperationsService {
     }
 
     private record StagedMedia(String type, String originalName, String storageKey, String contentType,
-                               String secureUrl, String resourceType) {
-        public String publicId() { return storageKey.substring(storageKey.indexOf(':', 11) + 1); }
+                               String secureUrl) {
+        public String publicId() {
+            return CloudinaryImageStorage.isCloudinaryKey(storageKey)
+                    ? storageKey.substring(storageKey.indexOf(':', 11) + 1) : null;
+        }
     }
     public record VehicleMediaFile(String storageKey, String originalName, String contentType,
                                    String publicId, String secureUrl) { }

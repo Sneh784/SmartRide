@@ -31,6 +31,8 @@ export const vendorApi = {
   setVehicleAvailability: (id, availability) => vendorClient.put(`/vehicles/${id}/availability`, { availability }),
   bookings: (params = {}) => vendorClient.get('/bookings', { params }),
   acceptBooking: (id) => vendorClient.put(`/bookings/${id}/accept`),
+  recordPickup: (id) => vendorClient.put(`/bookings/${id}/pickup`),
+  recordReturn: (id) => vendorClient.put(`/bookings/${id}/return`),
   rejectBooking: (id, payload) => vendorClient.put(`/bookings/${id}/reject`, payload),
   payments: () => vendorClient.get('/payments'),
   notifications: () => vendorClient.get('/notifications'),

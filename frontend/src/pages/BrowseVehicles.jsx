@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { customerApi } from '../api/customerApi';
 import { vehicleApi } from '../api/vehicleApi';
+import { canRequestRental, rentalModes, SELF_DRIVE, WITH_DRIVER } from './customer/rental';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast';
 
@@ -42,6 +43,14 @@ function Choice({ checked, onChange, children, type = 'checkbox' }) {
   </label>;
 }
 
+function availabilityRange(from, to) {
+  if (!from || !to || to < from || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
+  const nextDay = new Date(`${to}T00:00:00Z`);
+  if (!Number.isFinite(nextDay.getTime()) || !Number.isFinite(Date.parse(`${from}T00:00:00Z`))) return null;
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  return { from: `${from}T00:00:00`, to: nextDay.toISOString().slice(0, 19) };
+}
+
 export default function BrowseVehicles({ customerMode = false }) {
   const [searchParams] = useSearchParams();
   const { user, isAuthenticated } = useAuth();
@@ -52,16 +61,16 @@ export default function BrowseVehicles({ customerMode = false }) {
   const [categoriesSelected, setCategoriesSelected] = useState([]);
   const [fuelSelected, setFuelSelected] = useState([]);
   const [transmissionSelected, setTransmissionSelected] = useState([]);
-  const [rentalMode, setRentalMode] = useState('ANY');
-  const [availability, setAvailability] = useState('ANY');
+  const [rentalMode, setRentalMode] = useState(() => new Map([['Self-drive', SELF_DRIVE], ['With driver', WITH_DRIVER]]).get(searchParams.get('mode')) || 'ANY');
   const [location, setLocation] = useState(() => searchParams.get('location') || '');
   const [minSeats, setMinSeats] = useState('');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [sort, setSort] = useState('recommended');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const [appliedDates, setAppliedDates] = useState(null);
+  const [fromDate, setFromDate] = useState(() => searchParams.get('pickupDate') || '');
+  const [toDate, setToDate] = useState(() => searchParams.get('returnDate') || '');
+  const [appliedDates, setAppliedDates] = useState(() => availabilityRange(fromDate, toDate));
+  const [availability, setAvailability] = useState(() => appliedDates ? 'DATES' : 'ANY');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [saved, setSaved] = useState(new Set());
   const [wishlistError, setWishlistError] = useState('');
@@ -116,9 +125,7 @@ export default function BrowseVehicles({ customerMode = false }) {
     const fuel = vehicle.fueltype || vehicle.fuelType || '';
     const title = getTitle(vehicle);
     const place = `${vehicle.city || ''} ${vehicle.location || ''}`;
-    const hasDriver = Boolean(vehicle.withdriveravailable ?? vehicle.withDriverAvailable)
-      || Number(vehicle.withdriverrate || vehicle.withDriverRate || 0) > 0;
-    const selfDrive = vehicle.withoutdriveravailable ?? vehicle.withoutDriverAvailable;
+    const supportedModes = rentalModes(vehicle);
     const seats = Number(vehicle.seatingcapacity || vehicle.seatingCapacity || 0);
     const availableNow = vehicle.isavailablenow ?? vehicle.isAvailableNow;
     const matchesSeats = !minSeats
@@ -130,7 +137,7 @@ export default function BrowseVehicles({ customerMode = false }) {
       && (!categoriesSelected.length || categoriesSelected.includes(vehicle.category))
       && (!fuelSelected.length || fuelSelected.includes(fuel))
       && (!transmissionSelected.length || transmissionSelected.includes(vehicle.transmission))
-      && (rentalMode === 'ANY' || (rentalMode === 'WITH_DRIVER' ? hasDriver : selfDrive !== false))
+      && (rentalMode === 'ANY' || supportedModes.includes(rentalMode))
       && (!location.trim() || place.toLowerCase().includes(location.trim().toLowerCase()))
       && matchesSeats
       && (!minPrice || rate >= Number(minPrice))
@@ -162,15 +169,13 @@ export default function BrowseVehicles({ customerMode = false }) {
     setAppliedDates(null);
   };
   const applyDateRange = () => {
-    if (!fromDate || !toDate || toDate < fromDate) {
+    const range = availabilityRange(fromDate, toDate);
+    if (!range) {
       toast.error('Choose a valid pickup and return date to check availability.');
       return;
     }
-    const nextDay = new Date(`${toDate}T00:00:00`);
-    nextDay.setDate(nextDay.getDate() + 1);
-    const until = `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}-${String(nextDay.getDate()).padStart(2, '0')}T00:00:00`;
     setAvailability('DATES');
-    setAppliedDates({ from: `${fromDate}T00:00:00`, to: until });
+    setAppliedDates(range);
   };
   const chooseAvailability = (value) => {
     setAvailability(value);
@@ -200,11 +205,20 @@ export default function BrowseVehicles({ customerMode = false }) {
   const cards = visibleVehicles.map((vehicle) => {
     const rate = getRate(vehicle);
     const image = getPhoto(vehicle.imageurl || vehicle.imageUrl);
-    const detailsUrl = customerMode ? `/customer/vehicles/${vehicle.id}` : `/vehicles/${vehicle.id}`;
+    const supportedModes = rentalModes(vehicle);
+    const params = new URLSearchParams();
+    if (supportedModes.includes(rentalMode)) params.set('mode', rentalMode);
+    if (appliedDates) {
+      params.set('pickupDate', appliedDates.from.slice(0, 10));
+      const lastDay = new Date(`${appliedDates.to}Z`);
+      lastDay.setUTCDate(lastDay.getUTCDate() - 1);
+      params.set('returnDate', lastDay.toISOString().slice(0, 10));
+    }
+    const detailsUrl = { pathname: `/customer/vehicles/${vehicle.id}`, search: params.toString() };
+    const checkoutUrl = { ...detailsUrl, pathname: `/customer/checkout/${vehicle.id}` };
     const isSaved = saved.has(Number(vehicle.id));
     const availableNow = vehicle.isavailablenow ?? vehicle.isAvailableNow;
-    const canBook = String(vehicle.availabilitystatus || vehicle.availabilityStatus || '').toUpperCase() === 'AVAILABLE'
-      && String(vehicle.operationalstatus || vehicle.operationalStatus || 'AVAILABLE').toUpperCase() !== 'INACTIVE';
+    const canBook = canRequestRental(vehicle) && supportedModes.length > 0;
     return <article key={vehicle.id} className="group overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
       <div className="relative h-48 overflow-hidden bg-slate-100 sm:h-52">
         <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-slate-100 to-orange-50 text-slate-400"><CarFront size={72} strokeWidth={1.2} /></div>
@@ -229,8 +243,8 @@ export default function BrowseVehicles({ customerMode = false }) {
           {vehicle.modelyear && <span>{vehicle.modelyear} model</span>}
         </div>
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {(vehicle.withoutdriveravailable ?? vehicle.withoutDriverAvailable) !== false && <span className="rounded bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">Self-drive</span>}
-          {(vehicle.withdriveravailable ?? vehicle.withDriverAvailable) && <span className="rounded bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">With driver</span>}
+          {supportedModes.includes(SELF_DRIVE) && <span className="rounded bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">Self-drive</span>}
+          {supportedModes.includes(WITH_DRIVER) && <span className="rounded bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">With driver</span>}
         </div>
         <div className="mt-3 flex items-end justify-between border-t border-slate-100 pt-3">
           <div><p className="text-[10px] text-slate-500">Starting from</p><p className="text-lg font-black text-slate-900">{formatCurrency(rate)}<span className="text-[10px] font-medium text-slate-500"> / day</span></p></div>
@@ -239,7 +253,7 @@ export default function BrowseVehicles({ customerMode = false }) {
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Link to={detailsUrl} className="inline-flex items-center justify-center rounded-lg border border-[#FF6B00] px-2 py-2 text-xs font-bold text-[#B54700] transition hover:bg-orange-50">View details ↗</Link>
           {canBook
-            ? <Link to={`/booking?vehicleId=${vehicle.id}`} className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#FF6B00] px-2 py-2 text-xs font-bold text-white transition hover:bg-[#E85D00]">Book now <CalendarDays size={13} /></Link>
+            ? <Link to={checkoutUrl} className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#FF6B00] px-2 py-2 text-xs font-bold text-white transition hover:bg-[#E85D00]">Book now <CalendarDays size={13} /></Link>
             : <span className="inline-flex cursor-not-allowed items-center justify-center rounded-lg bg-slate-200 px-2 py-2 text-xs font-bold text-slate-500">Unavailable</span>}
         </div>
       </div>
@@ -252,7 +266,7 @@ export default function BrowseVehicles({ customerMode = false }) {
       <button type="button" onClick={clearFilters} className="text-xs font-semibold text-[#B54700] hover:underline">Clear all</button>
     </div>
     <FilterSection title="Rental mode">
-      {[['ANY', 'Any'], ['SELF_DRIVE', 'Self-drive'], ['WITH_DRIVER', 'With driver']].map(([value, label]) => <Choice key={value} type="radio" checked={rentalMode === value} onChange={() => setRentalMode(value)}>{label}</Choice>)}
+      {[['ANY', 'Any'], [SELF_DRIVE, 'Self-drive'], ['WITH_DRIVER', 'With driver']].map(([value, label]) => <Choice key={value} type="radio" checked={rentalMode === value} onChange={() => setRentalMode(value)}>{label}</Choice>)}
     </FilterSection>
     <FilterSection title="Vehicle category">
       {categories.map((item) => <Choice key={item} checked={categoriesSelected.includes(item)} onChange={() => toggle(setCategoriesSelected, categoriesSelected, item)}>{item}</Choice>)}

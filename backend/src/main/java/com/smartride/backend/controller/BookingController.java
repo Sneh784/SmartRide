@@ -3,8 +3,12 @@ package com.smartride.backend.controller;
 import com.smartride.backend.dto.BookingStatusRequest;
 import com.smartride.backend.dto.CreateBookingRequest;
 import com.smartride.backend.service.CustomerBookingService;
+import com.smartride.backend.service.DriverDocumentStorage;
 import jakarta.validation.Valid;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,9 +24,20 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1")
 public class BookingController {
     private final CustomerBookingService bookingService;
+    private final DriverDocumentStorage driverDocuments;
 
-    public BookingController(CustomerBookingService bookingService) {
+    public BookingController(CustomerBookingService bookingService, DriverDocumentStorage driverDocuments) {
         this.bookingService = bookingService;
+        this.driverDocuments = driverDocuments;
+    }
+
+    @GetMapping("/bookings/{id}/driver-photo")
+    public ResponseEntity<FileSystemResource> driverPhoto(@PathVariable long id, Authentication authentication) {
+        var photo = bookingService.driverPhoto(authentication.getName(), id);
+        var resource = new FileSystemResource(driverDocuments.resolve(photo.storageKey()));
+        if (!resource.exists()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(MediaType.parseMediaType(photo.contentType())).body(resource);
     }
 
     @GetMapping("/bookings/{id}")

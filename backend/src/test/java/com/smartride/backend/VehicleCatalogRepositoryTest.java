@@ -78,6 +78,7 @@ class VehicleCatalogRepositoryTest {
         jdbcTemplate.execute("""
                 CREATE TABLE fleet_vehicle_assignments (
                     vehicle_id BIGINT,
+                    booking_id BIGINT,
                     status VARCHAR(30),
                     start_at TIMESTAMP,
                     end_at TIMESTAMP
@@ -145,5 +146,23 @@ class VehicleCatalogRepositoryTest {
                 java.time.LocalDateTime.parse("2026-07-13T00:00:00"));
 
         assertEquals(0, vehicles.size());
+    }
+
+    @Test
+    void cancelledBookingReleasesVehicleEvenWhenAssignmentHistoryExists() {
+        jdbcTemplate.update("""
+                INSERT INTO bookings (vehicle_id, status, pickup_date, return_date)
+                VALUES (1, 'CANCELLED', '2026-07-10 10:00:00', '2026-07-12 10:00:00')
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO fleet_vehicle_assignments (vehicle_id, booking_id, status, start_at, end_at)
+                VALUES (1, 50, 'ASSIGNED', '2026-07-10 10:00:00', '2026-07-12 10:00:00')
+                """);
+
+        var vehicles = vehicleCatalogRepository.findAvailableVehicles(
+                java.time.LocalDateTime.parse("2026-07-11T00:00:00"),
+                java.time.LocalDateTime.parse("2026-07-13T00:00:00"));
+
+        assertEquals(1L, vehicles.get(0).get("id"));
     }
 }

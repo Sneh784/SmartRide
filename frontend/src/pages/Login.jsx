@@ -44,7 +44,11 @@ export default function Login() {
         FLEET_MANAGER: '/fleet-manager/dashboard',
         ADMIN: '/admin-dashboard',
       };
-      navigate(location.state?.from?.pathname || destinations[userData.role] || '/', { replace: true });
+      const from = location.state?.from;
+      const destination = userData.role === 'CUSTOMER' && from?.pathname?.startsWith('/customer/')
+        ? { pathname: from.pathname, search: from.search, hash: from.hash }
+        : destinations[userData.role] || '/';
+      navigate(destination, { replace: true });
     } catch (err) {
       const message = err?.response?.data?.message || err?.message || 'Login failed. Please try again.';
       setError(message);

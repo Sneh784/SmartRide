@@ -16,6 +16,14 @@ driverClient.interceptors.request.use((config) => {
 });
 
 export const driverApi = {
+  profile: () => driverClient.get('/profile'),
+  photo: () => driverClient.get('/profile/photo', { responseType: 'blob' }),
+  bookings: () => driverClient.get('/bookings'),
+  tripDetails: (id, signal) => driverClient.get(`/bookings/${id}`, { signal }),
+  tripVendorPhoto: (id, signal) => driverClient.get(`/bookings/${id}/vendor-photo`, { signal, responseType: 'blob' }),
+  respondToAssignment: (id, decision, reason) => driverClient.put(`/assignments/${id}/response`, { decision, reason }),
+  updateTrip: (id, finished) => driverClient.put(`/bookings/${id}/trip/${finished ? 'finish' : 'start'}`),
+  vehicleCategories: () => driverClient.get('/auth/vehicle-categories'),
   apply: (formData) => driverClient.post('/auth/register', formData),
   list: (params = {}) => axiosInstance.get('/drivers', { params }),
   getById: (id) => axiosInstance.get(`/drivers/${id}`),

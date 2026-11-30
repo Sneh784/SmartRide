@@ -22,8 +22,15 @@ public class AdminFleetManagerScopeController {
     }
 
     @GetMapping
-    public Map<String, Object> overview() {
-        return service.overview();
+    public Map<String, Object> overview(Authentication authentication) {
+        return service.overview(authentication.getName());
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/{fleetManagerId}/vendors/{vendorId}")
+    public Map<String, Object> configureVendor(Authentication authentication,
+                                               @PathVariable long fleetManagerId, @PathVariable long vendorId) {
+        int granted = service.configureVendor(authentication.getName(), vendorId, fleetManagerId);
+        return Map.of("vehiclesGranted", granted);
     }
 
     @PostMapping("/{fleetManagerId}/vehicles/{vehicleId}")

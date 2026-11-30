@@ -24,6 +24,18 @@ public class AdminCustomerKycDocumentController {
     @GetMapping("/{customerId}/kyc/document")
     public ResponseEntity<Resource> document(@PathVariable long customerId) {
         CustomerPortalService.KycDocument document = customerPortalService.adminKycDocument(customerId);
+        return response(document);
+    }
+
+    @GetMapping("/{customerId}/kyc/{documentCategory}/document")
+    public ResponseEntity<Resource> document(@PathVariable long customerId,
+                                             @PathVariable String documentCategory) {
+        CustomerPortalService.KycDocument document =
+                customerPortalService.adminKycDocument(customerId, documentCategory);
+        return response(document);
+    }
+
+    private ResponseEntity<Resource> response(CustomerPortalService.KycDocument document) {
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(document.contentType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION,

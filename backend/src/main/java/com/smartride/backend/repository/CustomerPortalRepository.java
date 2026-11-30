@@ -30,9 +30,17 @@ public class CustomerPortalRepository {
                                WHERE p.booking_id = b.id AND p.status = 'PENDING'
                                  AND p.provider_order_id IS NOT NULL) AS payment_order_open,
                        COALESCE(v.title, CONCAT_WS(' ', v.brand, v.model), 'Vehicle') AS vehicle_name,
-                       EXISTS (SELECT 1 FROM customer_reviews r WHERE r.booking_id = b.id) AS reviewed
+                       EXISTS (SELECT 1 FROM customer_reviews r WHERE r.booking_id = b.id) AS reviewed,
+                       v.registration_number, d.full_name AS driver_name, d.phone AS driver_phone,
+                       CASE WHEN a.id IS NOT NULL THEN 'ACCEPTED' ELSE b.driver_assignment_status END AS driver_assignment_status,
+                       da.profile_photo_storage_key IS NOT NULL AS driver_photo_available
                 FROM bookings b
                 LEFT JOIN vehicles v ON v.id = b.vehicle_id
+                LEFT JOIN fleet_vehicle_assignments a ON a.booking_id = b.id AND a.driver_id = b.driver_id
+                  AND a.status IN ('ACCEPTED','ASSIGNED','IN_PROGRESS','COMPLETED')
+                  AND UPPER(b.status) IN ('CONFIRMED','ACTIVE','IN_PROGRESS','COMPLETED','RETURNED')
+                LEFT JOIN users d ON d.id = a.driver_id
+                LEFT JOIN driver_applications da ON da.user_id = d.id
                 WHERE b.customer_id = ?
                 ORDER BY b.created_at DESC NULLS LAST, b.id DESC
                 """, (rs, rowNum) -> new CustomerBookingDto(
@@ -43,7 +51,9 @@ public class CustomerPortalRepository {
                 localDateTime(rs.getTimestamp("return_date")),
                 rs.getString("pickup_location"), rs.getString("return_location"),
                 localDateTime(rs.getTimestamp("created_at")), rs.getBoolean("payment_order_open"),
-                rs.getBoolean("reviewed")), customerId);
+                rs.getBoolean("reviewed"), rs.getString("registration_number"),
+                rs.getString("driver_name"), rs.getString("driver_phone"),
+                rs.getString("driver_assignment_status"), rs.getBoolean("driver_photo_available")), customerId);
     }
 
     public List<Map<String, Object>> findPayments(long customerId) {
@@ -83,20 +93,53 @@ public class CustomerPortalRepository {
 
     public List<Map<String, Object>> findKyc(long customerId) {
         return normalizedRows(jdbcTemplate.queryForList("""
-                SELECT document_type AS documentType, document_last_four AS documentLastFour,
+                SELECT id, document_category AS documentCategory, document_type AS documentType,
+                       document_last_four AS documentLastFour,
                        document_original_name AS documentOriginalName,
-                       status, submitted_at AS submittedAt
-                FROM customer_kyc WHERE customer_id = ?
+                       CASE WHEN document_storage_key IS NULL THEN 'NOT_UPLOADED' ELSE 'UPLOADED' END AS status,
+                       CASE WHEN document_storage_key IS NULL THEN FALSE ELSE TRUE END AS hasDocument,
+                       submitted_at AS submittedAt
+                FROM customer_kyc_documents
+                WHERE customer_id = ? AND document_category IN ('GOVERNMENT_ID', 'DRIVING_LICENSE')
+                ORDER BY CASE document_category
+                    WHEN 'GOVERNMENT_ID' THEN 1
+                    WHEN 'DRIVING_LICENSE' THEN 2
+                    ELSE 4 END
                 """, customerId));
     }
 
-    public String kycDocumentKey(long customerId) {
+    public String kycDocumentKey(long customerId, String documentCategory) {
         return jdbcTemplate.query("""
-                SELECT document_storage_key FROM customer_kyc WHERE customer_id = ?
-                """, rs -> rs.next() ? rs.getString(1) : null, customerId);
+                SELECT document_storage_key FROM customer_kyc_documents
+                WHERE customer_id = ? AND document_category = ?
+                """, rs -> rs.next() ? rs.getString(1) : null, customerId, documentCategory);
+    }
+
+    public Map<String, Object> kycDocument(long customerId, String documentCategory) {
+        try {
+            return normalized(jdbcTemplate.queryForMap("""
+                    SELECT document_storage_key AS storage_key,
+                           document_original_name AS original_name,
+                           document_content_type AS content_type
+                    FROM customer_kyc_documents
+                    WHERE customer_id = ? AND document_category = ?
+                    """, customerId, documentCategory));
+        } catch (org.springframework.dao.EmptyResultDataAccessException exception) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "KYC document not found");
+        }
     }
 
     public Map<String, Object> kycDocument(long customerId) {
+        List<Map<String, Object>> documents = jdbcTemplate.queryForList("""
+                SELECT document_storage_key AS storage_key,
+                       document_original_name AS original_name,
+                       document_content_type AS content_type
+                FROM customer_kyc_documents
+                WHERE customer_id = ? AND document_category IN ('GOVERNMENT_ID', 'DRIVING_LICENSE')
+                ORDER BY submitted_at DESC, id DESC
+                LIMIT 1
+                """, customerId);
+        if (!documents.isEmpty()) return normalized(documents.get(0));
         try {
             return normalized(jdbcTemplate.queryForMap("""
                     SELECT document_storage_key AS storage_key,
@@ -109,38 +152,36 @@ public class CustomerPortalRepository {
         }
     }
 
-    public void submitKyc(long customerId, String documentType, String documentNumber,
+    public void submitKyc(long customerId, String documentCategory, String documentType, String documentNumber,
                           CustomerKycDocumentStorage.StoredFile document) {
-        String lastFour = documentNumber.substring(documentNumber.length() - 4);
+        String lastFour = documentNumber == null || documentNumber.isBlank()
+                ? null : documentNumber.substring(Math.max(0, documentNumber.length() - 4));
         jdbcTemplate.queryForObject("SELECT id FROM users WHERE id = ? FOR UPDATE", Long.class, customerId);
         int updated = jdbcTemplate.update("""
-                UPDATE customer_kyc SET
-                    document_type = ?, document_last_four = ?, status = 'PENDING',
+                UPDATE customer_kyc_documents SET
+                    document_type = ?, document_last_four = COALESCE(?, document_last_four), status = 'UPLOADED',
                     rejection_reason = NULL, submitted_at = CURRENT_TIMESTAMP,
-                    document_storage_key = COALESCE(?, document_storage_key),
-                    document_original_name = COALESCE(?, document_original_name),
-                    document_content_type = COALESCE(?, document_content_type)
-                WHERE customer_id = ?
-                """, documentType, lastFour,
-                document == null ? null : document.key(),
-                document == null ? null : document.originalName(),
-                document == null ? null : document.contentType(), customerId);
+                    document_storage_key = ?, document_original_name = ?, document_content_type = ?
+                WHERE customer_id = ? AND document_category = ?
+                """, documentType, lastFour, document.key(), document.originalName(),
+                document.contentType(), customerId, documentCategory);
         if (updated == 0) {
             jdbcTemplate.update("""
-                    INSERT INTO customer_kyc (
-                        customer_id, document_type, document_last_four, status,
+                    INSERT INTO customer_kyc_documents (
+                        customer_id, document_category, document_type, document_last_four, status,
                         document_storage_key, document_original_name, document_content_type, submitted_at
                     )
-                    VALUES (?, ?, ?, 'PENDING', ?, ?, ?, CURRENT_TIMESTAMP)
-                    """, customerId, documentType, lastFour,
-                    document == null ? null : document.key(),
-                    document == null ? null : document.originalName(),
-                    document == null ? null : document.contentType());
+                    VALUES (?, ?, ?, ?, 'UPLOADED', ?, ?, ?, CURRENT_TIMESTAMP)
+                    """, customerId, documentCategory, documentType, lastFour, document.key(),
+                    document.originalName(), document.contentType());
         }
         jdbcTemplate.update("""
-                INSERT INTO admin_notifications (title, message, event_type, entity_type, entity_id)
-                VALUES ('KYC submission received', ?, 'KYC_SUBMITTED', 'CUSTOMER_KYC', ?)
-                """, documentType + " document submitted for review", customerId);
+                UPDATE customer_kyc SET status = 'UPLOADED', rejection_reason = NULL,
+                    submitted_at = CURRENT_TIMESTAMP
+                WHERE customer_id = ?
+                  AND CASE WHEN UPPER(document_type) = 'DRIVING_LICENSE' THEN 'DRIVING_LICENSE'
+                           ELSE 'GOVERNMENT_ID' END = ?
+                """, customerId, documentCategory);
     }
 
     public List<Map<String, Object>> findNotifications(long customerId) {

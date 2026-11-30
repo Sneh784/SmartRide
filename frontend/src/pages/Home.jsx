@@ -93,7 +93,7 @@ export default function Home() {
       returnDate,
       mode: rentalMode,
     });
-    navigate(`/vehicles?${searchParams.toString()}`);
+    navigate(`/customer/vehicles?${searchParams.toString()}`);
   };
 
   useEffect(() => {
@@ -327,7 +327,7 @@ export default function Home() {
             <h2 className="text-4xl font-black tracking-[-0.05em] text-slate-900">Popular vehicles</h2>
             <p className="mt-2 text-lg text-slate-600">Top-rated rentals near you this week.</p>
           </div>
-          <Link to="/vehicles" className="inline-flex items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50">
+          <Link to="/customer/vehicles" className="inline-flex items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50">
             View all
           </Link>
         </div>
@@ -377,7 +377,7 @@ export default function Home() {
                         ₹{rate.toLocaleString('en-IN')}
                         <span className="text-sm font-medium text-slate-500"> / day</span>
                       </div>
-                      <Link to={`/vehicles/${vehicle.id}`} className="inline-flex items-center gap-2 rounded-xl bg-[#ff6b00] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e85d00]">
+                      <Link to={`/customer/vehicles/${vehicle.id}`} className="inline-flex items-center gap-2 rounded-xl bg-[#ff6b00] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e85d00]">
                         View details
                       </Link>
                     </div>

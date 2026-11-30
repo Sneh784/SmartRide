@@ -4,6 +4,7 @@ import {
   ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, FileCheck2, FileImage,
   LoaderCircle, Upload, X,
 } from 'lucide-react';
+import { adminApi } from '../../api/adminApi';
 import { vendorApi } from '../../api/vendorApi';
 import { vehicleCategories } from '../../utils/vehicleCategories';
 
@@ -71,9 +72,14 @@ function UploadCard({ title, hint, accept, files, existingFiles = [], multiple =
   );
 }
 
-export default function VendorVehicleForm() {
+export default function VendorVehicleForm({ admin = false }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const api = admin ? adminApi : vendorApi;
+  const listPath = admin ? '/admin/vehicles' : '/vendor/vehicles';
+  const [vendors, setVendors] = useState(null);
+  const [vendorId, setVendorId] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [form, setForm] = useState(blank);
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(Boolean(id));
@@ -93,9 +99,20 @@ export default function VendorVehicleForm() {
   }, []);
 
   useEffect(() => {
+    if (!admin || id) return undefined;
+    let active = true;
+    adminApi.eligibleVehicleVendors().then(({ data }) => {
+      if (active) setVendors(data);
+    }).catch((requestError) => {
+      if (active) setError(errorText(requestError));
+    });
+    return () => { active = false; };
+  }, [admin, id]);
+
+  useEffect(() => {
     if (!id) return undefined;
     let active = true;
-    Promise.all([vendorApi.vehicle(id), vendorApi.vehicleMedia(id)])
+    Promise.all([api.vehicle(id), api.vehicleMedia(id)])
       .then(([vehicleResponse, mediaResponse]) => {
         if (!active) return;
         const data = vehicleResponse.data;
@@ -106,25 +123,28 @@ export default function VendorVehicleForm() {
         setMedia(Array.isArray(mediaResponse.data) ? mediaResponse.data : []);
       })
       .catch((requestError) => {
-        if (active) setError(errorText(requestError));
+        if (active) { setError(errorText(requestError)); setLoadFailed(true); }
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [id]);
+  }, [id, api]);
 
   useEffect(() => {
     let active = true;
     const createdUrls = [];
     const savedPhotos = media.filter((item) => read(item, 'media_type') === 'PHOTO');
-    Promise.all(savedPhotos.map(async (item) => {
-      const response = await vendorApi.vehicleMediaFile(id, read(item, 'id'));
+    Promise.allSettled(savedPhotos.map(async (item) => {
+      const remoteUrl = read(item, 'secure_url');
+      if (remoteUrl.startsWith('https://')) return { id: read(item, 'id'), url: remoteUrl, name: read(item, 'original_name') };
+      const response = await api.vehicleMediaFile(id, read(item, 'id'));
+      if (!active) return null;
       const url = URL.createObjectURL(response.data);
       createdUrls.push(url);
       return { id: read(item, 'id'), url, name: read(item, 'original_name') };
     })).then((items) => {
-      if (active) setStoredPhotoPreviews(items);
+      if (active) setStoredPhotoPreviews(items.flatMap((item) => item.status === 'fulfilled' && item.value ? [item.value] : []));
     }).catch((requestError) => {
       if (active) setError(errorText(requestError));
     });
@@ -132,7 +152,7 @@ export default function VendorVehicleForm() {
       active = false;
       createdUrls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [id, media]);
+  }, [id, media, api]);
 
   const change = (event) => {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -180,6 +200,7 @@ export default function VendorVehicleForm() {
 
   const validateStep = () => {
     if (step === 0) {
+      if (admin && !id && !vendorId) return 'Choose an approved vendor for this listing.';
       const required = ['brand', 'model', 'category', 'year', 'city', 'location'];
       if (required.some((key) => !String(form[key]).trim())) return 'Complete all required basic information before continuing.';
       if (Number(form.year) < 1900 || Number(form.year) > new Date().getFullYear() + 1) return 'Enter a valid manufacturing year.';
@@ -192,12 +213,13 @@ export default function VendorVehicleForm() {
     return '';
   };
 
-  const next = () => {
+  const next = (event) => {
     const validationError = validateStep();
     if (validationError) {
       setError(validationError);
       return;
     }
+    if (!event.currentTarget.form.reportValidity()) return;
     setError('');
     setStep((current) => Math.min(current + 1, steps.length - 1));
   };
@@ -209,11 +231,12 @@ export default function VendorVehicleForm() {
     registrationDocuments.forEach((file) => body.append('registrationDocuments', file));
     insuranceDocuments.forEach((file) => body.append('insuranceDocuments', file));
     pucDocuments.forEach((file) => body.append('pucDocuments', file));
-    await vendorApi.uploadVehicleMedia(vehicleId, body);
+    await api.uploadVehicleMedia(vehicleId, body);
   };
 
   const submit = async (event) => {
     event.preventDefault();
+    if (step < steps.length - 1) return;
     const photoError = photos.length === 0 && !media.some((item) => read(item, 'media_type') === 'PHOTO');
     if (photoError) {
       setStep(3);
@@ -245,22 +268,24 @@ export default function VendorVehicleForm() {
       description: form.description || null,
     };
     let savedId = id || createdVehicleId;
+    let detailsSaved = false;
     try {
       if (savedId) {
-        await vendorApi.updateVehicle(savedId, payload);
+        await api.updateVehicle(savedId, payload);
       } else {
-        const response = await vendorApi.createVehicle(payload);
+        const response = await api.createVehicle(payload, vendorId);
         savedId = read(response.data, 'id');
         if (!savedId) throw new Error('The vehicle was saved but the server did not return its ID.');
         setCreatedVehicleId(savedId);
       }
+      detailsSaved = true;
       await uploadSelectedFiles(savedId);
-      navigate('/vendor/vehicle-approval', {
+      navigate(admin ? `/admin/vehicles/${savedId}` : '/vendor/vehicle-approval', {
         replace: true,
-        state: { message: id ? 'Vehicle updated and submitted for review.' : 'Vehicle and photos submitted for admin approval.' },
+        state: { message: admin ? 'Vehicle details and uploads saved.' : id ? 'Vehicle updated and submitted for review.' : 'Vehicle and photos submitted for admin approval.' },
       });
     } catch (requestError) {
-      setError(savedId
+      setError(detailsSaved
         ? `Vehicle details were saved, but the photos or documents could not be uploaded. ${errorText(requestError)} Please retry the submission.`
         : errorText(requestError));
     } finally {
@@ -276,16 +301,16 @@ export default function VendorVehicleForm() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <Link to="/vendor/vehicles" className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#B54700]"><ArrowLeft size={16} />Back to vehicles</Link>
+      <Link to={listPath} className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#B54700]"><ArrowLeft size={16} />Back to vehicles</Link>
       <div className="mb-6">
         <p className="text-xs font-bold uppercase tracking-[.16em] text-[#D95400]">Vehicle management</p>
         <h1 className="mt-1 text-2xl font-extrabold text-slate-900">{id ? 'Edit vehicle' : 'Add vehicle'}</h1>
-        <p className="mt-1 text-sm text-slate-500">Share vehicle details, pricing, photos, and documents. Listings are reviewed by SmartRide.</p>
+        <p className="mt-1 text-sm text-slate-500">{admin ? 'Manage the listing, rental rates, photos, and registration documents.' : 'Share vehicle details, pricing, photos, and documents. Listings are reviewed by SmartRide.'}</p>
       </div>
 
       {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><CircleAlert size={17} className="mt-0.5 shrink-0" />{error}</div>}
 
-      <form onSubmit={submit} className="grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
+      {!loadFailed && <form onSubmit={submit} className="grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
         <nav aria-label="Vehicle form steps" className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm lg:p-4">
           <ol className="flex gap-2 overflow-x-auto lg:block lg:space-y-1">
             {steps.map((label, index) => (
@@ -309,6 +334,14 @@ export default function VendorVehicleForm() {
           <div className="min-h-[350px] p-5 sm:p-7">
             {step === 0 && (
               <div className="grid gap-4 sm:grid-cols-2">
+                {admin && !id && <label className="block sm:col-span-2">
+                  <span className="mb-1.5 block text-sm font-medium text-slate-700">Listing vendor</span>
+                  <select required disabled={Boolean(createdVehicleId) || !vendors?.length} className={inputClass} value={vendorId} onChange={(event) => setVendorId(event.target.value)}>
+                    <option value="">Select an approved vendor</option>
+                    {vendors?.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name} ({vendor.email})</option>)}
+                  </select>
+                  {vendors?.length === 0 && <p className="mt-2 text-sm text-amber-800">Approve an active vendor before adding a listing.</p>}
+                </label>}
                 <Field {...fieldProps} name="brand" label="Brand" required />
                 <Field {...fieldProps} name="model" label="Model" required />
                 <Field {...fieldProps} name="year" label="Year" type="number" min="1900" max={currentYear + 1} required step="1" />
@@ -408,7 +441,7 @@ export default function VendorVehicleForm() {
                   <h3 className="text-sm font-bold text-slate-900">Uploads</h3>
                   <p className="mt-1 text-sm text-slate-600">{photos.length || existingFiles('PHOTO').length} vehicle photo(s), {registrationDocuments.length || existingFiles('REGISTRATION').length} registration file(s), {insuranceDocuments.length || existingFiles('INSURANCE').length} insurance file(s), {pucDocuments.length || existingFiles('PUC').length} PUC file(s)</p>
                 </section>
-                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">New and updated listings are sent to SmartRide for approval and remain unavailable until approved.</p>
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{admin ? (id ? "Saving changes preserves the listing's approval and availability." : 'New listings start pending. Approve this vehicle when it is ready for customers.') : 'New and updated listings are sent to SmartRide for approval and remain unavailable until approved.'}</p>
               </div>
             )}
           </div>
@@ -424,12 +457,12 @@ export default function VendorVehicleForm() {
               </button>
             ) : (
               <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-[#FF6B00] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#E85D00] disabled:cursor-not-allowed disabled:opacity-60">
-                {saving && <LoaderCircle size={16} className="animate-spin" />}{saving ? 'Submitting…' : 'Submit for approval'}
+                {saving && <LoaderCircle size={16} className="animate-spin" />}{saving ? 'Submitting…' : admin ? 'Save vehicle' : 'Submit for approval'}
               </button>
             )}
           </div>
         </section>
-      </form>
+      </form>}
     </div>
   );
 }

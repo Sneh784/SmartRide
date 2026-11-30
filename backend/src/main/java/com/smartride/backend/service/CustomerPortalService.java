@@ -129,36 +129,51 @@ public class CustomerPortalService {
     public void submitKyc(String email, CustomerKycRequest request, MultipartFile document) {
         long customerId = requireCustomer(email).getId();
         if (!request.hasSupportedType()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a supported identity document type");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a supported verification document");
         }
-        String oldKey = portalRepository.kycDocumentKey(customerId);
-        CustomerKycDocumentStorage.StoredFile stored = document == null || document.isEmpty()
-                ? null : kycDocumentStorage.store(document);
+        String category = request.normalizedCategory();
+        String documentType = request.normalizedType();
+        String documentNumber = request.documentNumber() == null ? null : request.documentNumber().trim();
+        String oldKey = portalRepository.kycDocumentKey(customerId, category);
+        CustomerKycDocumentStorage.StoredFile stored = kycDocumentStorage.store(document);
         try {
-            portalRepository.submitKyc(customerId, request.documentType().trim().toUpperCase(Locale.ROOT),
-                    request.documentNumber().trim(), stored);
+            portalRepository.submitKyc(customerId, category, documentType, documentNumber, stored);
         } catch (RuntimeException exception) {
-            if (stored != null) cleanupKycDocument(stored.key());
+            cleanupKycDocument(stored.key());
             throw exception;
         }
-        if (stored != null) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    if (oldKey != null && !oldKey.equals(stored.key())) cleanupKycDocument(oldKey);
-                }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                if (oldKey != null && !oldKey.equals(stored.key())) cleanupKycDocument(oldKey);
+            }
 
-                @Override
-                public void afterCompletion(int status) {
-                    if (status != STATUS_COMMITTED) cleanupKycDocument(stored.key());
-                }
-            });
-        }
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) cleanupKycDocument(stored.key());
+            }
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public KycDocument adminKycDocument(long customerId, String documentCategory) {
+        Map<String, Object> document = portalRepository.kycDocument(customerId, requireKycCategory(documentCategory));
+        return resolveKycDocument(document);
+    }
+
+    @Transactional(readOnly = true)
+    public KycDocument customerKycDocument(String email, String documentCategory) {
+        long customerId = requireCustomer(email).getId();
+        return resolveKycDocument(portalRepository.kycDocument(customerId, requireKycCategory(documentCategory)));
     }
 
     @Transactional(readOnly = true)
     public KycDocument adminKycDocument(long customerId) {
         Map<String, Object> document = portalRepository.kycDocument(customerId);
+        return resolveKycDocument(document);
+    }
+
+    private KycDocument resolveKycDocument(Map<String, Object> document) {
         Object key = document.get("storage_key");
         if (key == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "KYC document not found");
         Path path = kycDocumentStorage.resolve(String.valueOf(key));
@@ -167,6 +182,14 @@ public class CustomerPortalService {
         }
         return new KycDocument(path, String.valueOf(document.get("original_name")),
                 String.valueOf(document.get("content_type")));
+    }
+
+    private String requireKycCategory(String documentCategory) {
+        String category = documentCategory == null ? "" : documentCategory.trim().toUpperCase(Locale.ROOT);
+        if (!"GOVERNMENT_ID".equals(category) && !"DRIVING_LICENSE".equals(category)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported KYC document category");
+        }
+        return category;
     }
 
     public List<Map<String, Object>> notifications(String email) {

@@ -91,9 +91,10 @@ Customer endpoints require an authenticated customer account.
 
 ### Customer identity verification
 
-- `GET /api/v1/customer/kyc` returns status and masked document details; private storage keys and full document numbers are not returned.
-- `POST /api/v1/customer/kyc` accepts `multipart/form-data`: an `application` JSON part containing `documentType` (`PASSPORT`, `DRIVING_LICENSE`, or `NATIONAL_ID`) and `documentNumber` (4–32 characters), plus an optional `document` PDF/PNG/JPG file up to 5 MB.
-- `GET /api/admin/kyc` lists submissions. `GET /api/admin/customers/{customerId}/kyc/document` downloads an attached document. Both require administrator authentication.
+- `GET /api/v1/customer/kyc` returns upload status and masked document details; private storage keys and full document numbers are not returned.
+- `POST /api/v1/customer/kyc` accepts `multipart/form-data`: a required `application` JSON part containing `documentCategory` (`GOVERNMENT_ID` or `DRIVING_LICENSE`) and `documentType` (`PASSPORT`, `DRIVING_LICENSE`, or `NATIONAL_ID`), plus a required `document` PDF/PNG/JPG file up to 5 MB. `documentNumber` is optional, and successful uploads are immediately marked `UPLOADED`.
+- `GET /api/v1/customer/kyc/{documentCategory}/document` downloads one of the authenticated customer's uploaded documents.
+- Without-driver bookings require both supported documents to be uploaded. There is no customer KYC approval workflow. `GET /api/admin/kyc` is a read-only list, and `GET /api/admin/customers/{customerId}/kyc/{documentCategory}/document` allows authorized administrators to download a specific document.
 
 ## Vendor workspace
 

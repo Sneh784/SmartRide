@@ -22,17 +22,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 public class DriverApplicationService {
-    private static final Set<String> VEHICLE_CATEGORIES = Set.of(
-            "Two-Wheelers", "Cars", "Commercial Vehicles", "Passenger Vehicles",
-            "Construction Equipment", "Agricultural Machinery", "Watercraft",
-            "Adventure Vehicles", "Emergency Vehicles");
-
     private final UserRepository users;
     private final RoleRepository roles;
     private final PasswordEncoder passwordEncoder;
@@ -46,6 +41,10 @@ public class DriverApplicationService {
         this.passwordEncoder = passwordEncoder;
         this.jdbc = jdbc;
         this.storage = storage;
+    }
+
+    public List<String> vehicleCategories() {
+        return jdbc.queryForList("SELECT name FROM vehicle_categories ORDER BY display_order, name", String.class);
     }
 
     @Transactional
@@ -71,7 +70,7 @@ public class DriverApplicationService {
         if (!request.getLicenseExpiryDate().isAfter(LocalDate.now())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Driving license must not be expired");
         }
-        if (categories.isEmpty() || !VEHICLE_CATEGORIES.containsAll(categories)) {
+        if (categories.isEmpty() || !vehicleCategories().containsAll(categories)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select valid vehicle categories");
         }
         if (users.findByEmail(email).isPresent()) {
@@ -208,11 +207,72 @@ public class DriverApplicationService {
         if (keyValue == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Driver document not found");
         String storageKey = String.valueOf(keyValue);
         Path path = storage.resolve(storageKey);
-        if (!Files.isRegularFile(path)) {
+        if (path == null || !Files.isRegularFile(path)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Driver document file not found");
         }
         return new StoredDocument(path, String.valueOf(row.get("original_name")),
                 String.valueOf(row.get("content_type")));
+    }
+
+    @Transactional(readOnly = true)
+    public StoredDocument fleetManagerDocument(String managerEmail, long driverId, String documentType) {
+        User manager = users.findByEmail(managerEmail.toLowerCase(Locale.ROOT))
+                .filter(candidate -> candidate.getRole() == RoleName.FLEET_MANAGER && candidate.isActive()
+                        && "ACTIVE".equalsIgnoreCase(candidate.getApprovalStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+        Boolean authorized = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM users driver
+                    JOIN driver_applications application ON application.user_id = driver.id
+                    WHERE driver.id = ? AND driver.role = 'DRIVER' AND driver.is_active = TRUE
+                      AND UPPER(COALESCE(driver.approval_status, 'PENDING')) = 'APPROVED'
+                      AND EXISTS (
+                        SELECT 1 FROM fleet_manager_vehicle_access scope
+                        JOIN vehicles vehicle ON vehicle.id = scope.vehicle_id
+                        JOIN users vendor ON vendor.id = vehicle.vendor_id
+                        WHERE scope.fleet_manager_id = ?
+                          AND vehicle.approval_status = 'APPROVED'
+                          AND UPPER(COALESCE(vehicle.operational_status, 'AVAILABLE')) <> 'INACTIVE'
+                          AND vendor.role = 'VENDOR' AND vendor.is_active = TRUE
+                          AND vendor.approval_status = 'APPROVED'
+                          AND (NOT EXISTS (SELECT 1 FROM fleet_manager_driver_access roster WHERE roster.driver_id = driver.id)
+                          OR EXISTS (SELECT 1 FROM fleet_manager_driver_access roster
+                          WHERE roster.driver_id = driver.id AND roster.fleet_manager_id = scope.fleet_manager_id))
+                          AND POSITION(LOWER(CONCAT(',', REPLACE(TRIM(vehicle.category), ' ', ''), ','))
+                              IN LOWER(CONCAT(',', REPLACE(application.vehicle_categories, ' ', ''), ','))) > 0
+                      )
+                )
+                """, Boolean.class, driverId, manager.getId());
+        if (!Boolean.TRUE.equals(authorized)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return adminDocument(driverId, documentType);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> driverProfile(String email) {
+        return jdbc.queryForList("""
+                SELECT u.full_name, u.email, u.phone, d.date_of_birth, d.address, d.city, d.state,
+                       d.pincode, d.license_number, d.license_expiry_date, d.experience_years,
+                       d.vehicle_categories,
+                       CASE WHEN d.profile_photo_storage_key IS NULL THEN FALSE ELSE TRUE END AS photo_available
+                FROM users u LEFT JOIN driver_applications d ON d.user_id = u.id
+                WHERE LOWER(u.email) = LOWER(?) AND u.role = 'DRIVER' AND u.is_active
+                  AND UPPER(u.approval_status) = 'APPROVED'
+                """, email).stream().findFirst().map(row -> {
+                    Map<String, Object> profile = new LinkedHashMap<>();
+                    row.forEach((key, value) -> profile.put(key.toLowerCase(Locale.ROOT), value));
+                    return profile;
+                }).orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+    }
+
+    @Transactional(readOnly = true)
+    public StoredDocument driverPhoto(String email) {
+        User driver = users.findByEmail(email.toLowerCase(Locale.ROOT))
+                .filter(user -> user.getRole() == RoleName.DRIVER && user.isActive()
+                        && "APPROVED".equalsIgnoreCase(user.getApprovalStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+        return adminDocument(driver.getId(), "PHOTO");
     }
 
     private static String[] splitName(String fullName) {

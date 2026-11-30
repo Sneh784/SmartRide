@@ -4,7 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 
 const navItems = [
   { label: 'Home', to: '/' },
-  { label: 'Browse Vehicles', to: '/vehicles' },
+  { label: 'Browse Vehicles', to: '/customer/vehicles' },
   { label: 'Categories', to: '/#categories' },
   { label: 'About Us', to: '/#why-smarride' },
   { label: 'Contact', to: '/#contact' },
@@ -25,7 +25,7 @@ function NavigationLinks({ onNavigate, className = '' }) {
           ? pathname === '/' && !hash
           : to.startsWith('/#')
             ? pathname === '/' && hash === to.slice(1)
-            : pathname === to || (to === '/vehicles' && pathname.startsWith('/vehicles/'));
+            : pathname === to || (to === '/customer/vehicles' && pathname.startsWith('/customer/vehicles/'));
 
         return (
           <Link

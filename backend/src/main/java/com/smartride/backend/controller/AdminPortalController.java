@@ -47,6 +47,7 @@ public class AdminPortalController {
         if ("DRIVER".equalsIgnoreCase(role) && "APPROVED".equalsIgnoreCase(request.status())) {
             Map<String, Object> response = new java.util.LinkedHashMap<>();
             response.put("status", "APPROVED");
+            response.put("fleetAssignmentStatus", service.driverFleetAssignmentStatus(id));
             response.putAll(service.approvalEmailStatus(id, role));
             return ResponseEntity.ok(response);
         }
@@ -66,10 +67,11 @@ public class AdminPortalController {
     }
 
     @PatchMapping("/vehicles/{id}/status")
-    public ResponseEntity<Void> setVehicleStatus(Authentication authentication, @PathVariable long id,
+    public ResponseEntity<Map<String, Object>> setVehicleStatus(Authentication authentication, @PathVariable long id,
                                                  @Valid @RequestBody AdminStatusRequest request) {
         service.setVehicleStatus(authentication.getName(), id, request);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(Map.of("status", request.status().toUpperCase(java.util.Locale.ROOT),
+                "fleetAssignmentStatus", service.vehicleFleetAssignmentStatus(id)));
     }
 
     @GetMapping("/bookings")
@@ -85,15 +87,8 @@ public class AdminPortalController {
     }
 
     @GetMapping("/kyc")
-    public List<Map<String, Object>> kyc(@RequestParam(defaultValue = "") String status) {
-        return service.kyc(status);
-    }
-
-    @PatchMapping("/kyc/{customerId}/status")
-    public ResponseEntity<Void> setKycStatus(Authentication authentication, @PathVariable long customerId,
-                                             @Valid @RequestBody AdminStatusRequest request) {
-        service.setKycStatus(authentication.getName(), customerId, request);
-        return ResponseEntity.noContent().build();
+    public List<Map<String, Object>> kyc() {
+        return service.kyc();
     }
 
     @GetMapping("/support")

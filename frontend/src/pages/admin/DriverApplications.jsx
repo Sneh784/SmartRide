@@ -121,7 +121,7 @@ export default function DriverApplications() {
         <div>
           <p className="text-xs font-bold uppercase tracking-[.16em] text-[#D95400]">SmartRide administration</p>
           <h1 className="mt-1 text-2xl font-extrabold text-slate-900 sm:text-3xl">Driver applications</h1>
-          <p className="mt-2 text-sm text-slate-500">Verify driving credentials before granting drivers access to the platform.</p>
+          <p className="mt-2 text-sm text-slate-500">Verify driving credentials. Approved active drivers enter the eligible pool automatically.</p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
