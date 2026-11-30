@@ -634,44 +634,61 @@ function BookingManagement() {
     }
   };
 
-  return <section aria-labelledby="customer-bookings-title" className="booking-requests min-w-0 space-y-6">
-    <header className="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <p className="text-xs font-bold uppercase tracking-[.16em] text-[#D95400]">Fleet operations</p>
-        <h1 id="customer-bookings-title" className="mt-1 text-2xl font-extrabold tracking-tight text-[#172033] sm:text-3xl">Booking Requests</h1>
-        <p className="mt-1 text-sm text-slate-500">Manage customer bookings and rental requests.</p>
+  return <section aria-labelledby="booking-requests-title" className="booking-requests min-w-0 space-y-6 pb-6">
+    <header className="booking-hero relative isolate overflow-hidden rounded-[28px] px-5 py-6 text-white shadow-lg sm:px-8 sm:py-8">
+      <div className="relative z-10 flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+        <div className="max-w-2xl">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[.14em] text-orange-100">
+            <Activity size={14} aria-hidden="true" /> Fleet operations <span className="text-white/40">/</span> Reservations
+          </div>
+          <h1 id="booking-requests-title" className="mt-4 text-3xl font-black tracking-tight sm:text-4xl">Booking Requests</h1>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300 sm:text-base">
+            Review customer reservations, coordinate drivers, and keep every rental moving.
+          </p>
+        </div>
+        <button type="button" onClick={refreshBookings} disabled={loading || summaryBookings.loading}
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:border-white/30 hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50">
+          <RefreshCw size={16} aria-hidden="true" className={loading || summaryBookings.loading ? 'animate-spin' : ''} />
+          Refresh bookings
+        </button>
       </div>
-      <button type="button" onClick={refreshBookings} disabled={loading || summaryBookings.loading}
-        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 shadow-sm transition hover:border-orange-200 hover:bg-orange-50 disabled:opacity-50">
-        <RefreshCw size={16} aria-hidden="true" className={loading || summaryBookings.loading ? 'animate-spin' : ''} />Refresh
-      </button>
     </header>
 
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {[
-        ['Total Bookings', summaryUnavailable ? '—' : summaryRows.length, 'Across your managed fleet', ClipboardList, 'bg-orange-50 text-[#D95400]'],
-        ['Pending Bookings', summaryUnavailable ? '—' : countStatus('PENDING'), 'Awaiting your review', Clock3, 'bg-amber-50 text-amber-700'],
-        ['Confirmed Bookings', summaryUnavailable ? '—' : countStatus('CONFIRMED'), 'Approved reservations', BadgeCheck, 'bg-blue-50 text-blue-700'],
-        ['Completed Bookings', summaryUnavailable ? '—' : countStatus('COMPLETED'), 'Successfully completed', CheckCircle2, 'bg-emerald-50 text-emerald-700'],
-      ].map(([label, count, description, Icon, iconColor]) => <article key={label}
-        className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-md">
+        ['Total Bookings', summaryUnavailable ? '—' : summaryRows.length, 'Across your managed fleet', ClipboardList, 'bg-orange-50 text-[#D95400]', '#FF6B00'],
+        ['Pending Bookings', summaryUnavailable ? '—' : countStatus('PENDING'), 'Awaiting your review', Clock3, 'bg-amber-50 text-amber-700', '#F59E0B'],
+        ['Confirmed Bookings', summaryUnavailable ? '—' : countStatus('CONFIRMED'), 'Approved reservations', BadgeCheck, 'bg-blue-50 text-blue-700', '#3B82F6'],
+        ['Completed Bookings', summaryUnavailable ? '—' : countStatus('COMPLETED'), 'Successfully completed', CheckCircle2, 'bg-emerald-50 text-emerald-700', '#10B981'],
+      ].map(([label, count, description, Icon, iconColor, accent]) => <article key={label}
+        className="booking-stat-card group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md"
+        style={{ '--booking-accent': accent }}>
         <div className="flex items-start justify-between gap-3">
-          <div><p className="text-sm font-semibold text-slate-500">{label}</p><p className="mt-3 text-3xl font-extrabold tracking-tight text-[#172033]">{count}</p></div>
+          <div><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-3 text-3xl font-black tracking-tight text-[#172033]">{count}</p></div>
           <span className={`grid size-11 place-items-center rounded-xl ${iconColor}`}><Icon size={21} aria-hidden="true" /></span>
         </div>
-        <p className="mt-2 text-xs text-slate-400">{description}</p>
+        <p className="mt-2 text-xs text-slate-500">{description}</p>
       </article>)}
     </div>
 
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <nav aria-label="Booking status tabs" className="flex flex-wrap gap-1 border-b border-slate-200 px-3 pt-2 sm:px-5">
+    <div className="overflow-hidden rounded-[24px] border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:px-6">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[.14em] text-[#D95400]">Reservation desk</p>
+          <h2 className="mt-1 text-lg font-extrabold text-[#172033]">Manage bookings</h2>
+        </div>
+        <p className="text-xs font-medium text-slate-500">
+          {summaryUnavailable ? 'Booking totals are loading' : `${summaryRows.length} ${summaryRows.length === 1 ? 'reservation' : 'reservations'} in your fleet`}
+        </p>
+      </div>
+      <nav aria-label="Booking status tabs" className="booking-status-tabs flex gap-2 overflow-x-auto border-b border-slate-200 px-4 pt-3 sm:px-6">
         {tabs.map(([value, label]) => {
           const count = value === 'ALL' ? summaryRows.length : countStatus(value);
           return <button key={value} type="button" aria-pressed={tab === value}
             onClick={() => setTab(value)}
-            className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold transition-colors ${tab === value
-              ? 'border-[#FF6B00] text-[#B54700]' : 'border-transparent text-slate-500 hover:text-slate-900'}`}>
-            {label}<span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${tab === value ? 'bg-orange-100 text-[#B54700]' : 'bg-slate-100 text-slate-500'}`}>
+            className={`inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl border-b-[3px] px-3 py-2.5 text-sm font-bold transition-colors ${tab === value
+              ? 'border-[#FF6B00] bg-orange-50/70 text-[#B54700]' : 'border-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-900'}`}>
+            {label}<span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${tab === value ? 'bg-orange-100 text-[#B54700]' : 'bg-slate-100 text-slate-500'}`}>
               {summaryUnavailable ? '—' : count}
             </span>
           </button>;
@@ -679,7 +696,7 @@ function BookingManagement() {
       </nav>
       <div role="group" aria-label="Booking filters" className="grid gap-4 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-6 xl:p-5">
         <label className="min-w-0 text-xs font-bold text-slate-600 sm:col-span-2 xl:col-span-2">
-          Search by Booking ID or Customer Name
+          Search bookings
           <span className="relative mt-1.5 block">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
@@ -687,19 +704,19 @@ function BookingManagement() {
           </span>
         </label>
         <label className="min-w-0 text-xs font-bold text-slate-600">
-          Booking Status
+          Status
           <select value={tab} onChange={(event) => setTab(event.target.value)} className={`${input} mt-1.5`}>
             {tabs.map(([value, label]) => <option key={value} value={value}>{value === 'ALL' ? 'All statuses' : label}</option>)}
           </select>
         </label>
         <label className="min-w-0 text-xs font-bold text-slate-600">
-          Booking Type
+          Rental type
           <select value={bookingTypeFilter} onChange={(event) => setBookingTypeFilter(event.target.value)} className={`${input} mt-1.5`}>
             <option value="">All types</option><option value="WITH_DRIVER">With Driver</option><option value="WITHOUT_DRIVER">Without Driver</option>
           </select>
         </label>
         <label className="min-w-0 text-xs font-bold text-slate-600">
-          Payment Status
+          Payment
           <select value={paymentStatusFilter} onChange={(event) => setPaymentStatusFilter(event.target.value)} className={`${input} mt-1.5`}>
             <option value="">All payments</option>
             {paymentStatuses.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
@@ -718,13 +735,23 @@ function BookingManagement() {
           </label>
           <button type="button" onClick={resetFilters}
             className="col-span-2 inline-flex items-center justify-center gap-2 self-end rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 transition hover:border-orange-200 hover:bg-orange-50 hover:text-[#B54700] sm:col-span-1">
-            <X size={15} aria-hidden="true" />Reset Filters
+            <X size={15} aria-hidden="true" />Clear filters
           </button>
         </div>
       </div>
     </div>
 
     <Banner error={error || summaryBookings.error} message={action.message} onRetry={refreshBookings} />
+    {!loading && !error && <div className="flex flex-wrap items-end justify-between gap-2 px-1">
+      <div>
+        <h2 className="text-lg font-extrabold text-[#172033]">Reservation results</h2>
+        <p className="mt-1 text-xs text-slate-500">{visibleRows.length} {visibleRows.length === 1 ? 'booking matches' : 'bookings match'} your current filters.</p>
+      </div>
+      {(tab !== 'ALL' || bookingTypeFilter || paymentStatusFilter || search || pickupFrom || pickupTo) && <button type="button" onClick={resetFilters}
+        className="text-xs font-bold text-[#B54700] underline decoration-orange-200 underline-offset-4 hover:text-[#963B00]">
+        Clear active filters
+      </button>}
+    </div>}
     {loading && !data ? <Loading /> : !error && <BookingRequestsTable
       key={`${tab}:${search}:${pickupFrom}:${pickupTo}:${bookingTypeFilter}:${paymentStatusFilter}`}
       rows={visibleRows}
