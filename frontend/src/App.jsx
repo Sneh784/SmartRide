@@ -7,7 +7,7 @@ import BookingSuccess from './pages/BookingSuccess';
 import BrowseVehicles from './pages/BrowseVehicles';
 import DriverDashboard from './pages/DriverDashboard';
 import DriverForm from './pages/DriverForm';
-import DriverLogin from './pages/DriverLogin';
+
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -26,6 +26,7 @@ import RequireFleetManager from './routes/RequireFleetManager';
 import FleetManagerLogin from './pages/fleetManager/FleetManagerLogin';
 import FleetManagerLayout from './components/fleetManager/FleetManagerLayout';
 import FleetManagerWorkspace from './pages/fleetManager/FleetManagerWorkspace';
+import { FleetLiveTracking } from './components/tracking/LiveTracking';
 import CustomerLayout from './components/customer/CustomerLayout';
 import RequireCustomer from './routes/RequireCustomer';
 import { CustomerBookings, CustomerDashboard as CustomerHome, CustomerKyc, CustomerNotifications, CustomerPayments, CustomerProfile, CustomerSupport, CustomerVehicles, CustomerWishlist } from './pages/customer/CustomerPages';
@@ -66,7 +67,6 @@ function App() {
             <Route path="/vendor/register" element={<VendorRegister />} />
             <Route path="/vendor/application-submitted" element={<VendorApplicationSubmitted />} />
             <Route path="/vendor/login" element={<VendorLogin />} />
-            <Route path="/driver/login" element={<DriverLogin />} />
             <Route path="/driver/register" element={<DriverForm />} />
             <Route path="/fleet-manager/login" element={<FleetManagerLogin />} />
            
@@ -130,6 +130,7 @@ function App() {
                 <Route path="drivers" element={<FleetManagerWorkspace />} />
                 <Route path="availability" element={<FleetManagerWorkspace />} />
                 <Route path="active-rentals" element={<FleetManagerWorkspace />} />
+                <Route path="live-tracking" element={<FleetLiveTracking />} />
                 <Route path="maintenance" element={<FleetManagerWorkspace />} />
                 <Route path="maintenance/schedule" element={<FleetManagerWorkspace />} />
                 <Route path="maintenance/requests" element={<FleetManagerWorkspace />} />

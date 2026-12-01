@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useDriverTracking } from '../components/tracking/useTracking';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { Bell, CalendarDays, CarFront, ClipboardList, History, LayoutDashboard, MapPin, Menu, Settings, UserRound, Users, Wallet, X } from 'lucide-react';
 import { Link, NavLink, useParams } from 'react-router-dom';
@@ -170,7 +171,7 @@ function TripVehicleDetails({ bookingId }) {
   </>;
 }
 
-function TripDetails({ trip, section, close, busy, error, onAction }) {
+function TripDetails({ trip, section, close, busy, error, onAction, onTripChange, trackingId, onShare }) {
   const [reject, setReject] = useState(false);
   const [reason, setReason] = useState('');
   const status = tripStatus(trip);
@@ -206,9 +207,16 @@ function TripDetails({ trip, section, close, busy, error, onAction }) {
         <label className="block text-sm font-medium">Rejection reason<textarea required className={`${field} mt-1 block w-full`} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
         <button disabled={busy || !reason.trim()} className={button}>Confirm rejection</button>
       </form>}
+      {(canStart || status === 'Active') && <p className="mt-4 text-sm text-slate-600">Starting the trip asks for browser GPS permission. Location sharing runs while this dashboard is open and stops when the trip ends.</p>}
+      {status === 'Active' && <button type="button" className={button} onClick={() => onShare(trackingId === trip.booking_id ? null : trip.booking_id)}>
+        {trackingId === trip.booking_id ? 'Stop sharing location' : 'Share my location'}
+      </button>}
       {(canStart || status === 'Active') && <button disabled={busy} className={`${primary} mt-5`} onClick={() => {
         const finish = status === 'Active';
-        if (!finish || window.confirm('Mark this driving trip complete?')) onAction(() => driverApi.updateTrip(trip.booking_id, finish));
+        if (!finish || window.confirm('Mark this driving trip complete?')) onAction(async () => {
+          await driverApi.updateTrip(trip.booking_id, finish);
+          onTripChange(finish ? null : trip.booking_id);
+        });
       }}>{status === 'Active' ? 'Complete trip' : 'Start trip'}</button>}
       {status === 'Accepted' && !canStart && <p className="mt-4 text-sm text-slate-600">Trip start requires payment and an open pickup window.</p>}
     </section>
@@ -230,6 +238,10 @@ export default function DriverDashboard() {
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState('');
   const [selected, setSelected] = useState(null);
+  const [trackingId, setTrackingId] = useState(null);
+  const trackedTrip = data?.bookings?.find((trip) => trip.booking_id === trackingId);
+  const activeTrackingId = trackedTrip && tripStatus(trackedTrip) === 'Active' ? trackingId : null;
+  const trackingMessage = useDriverTracking(activeTrackingId);
 
   useEffect(() => {
     let active = true;
@@ -305,7 +317,8 @@ export default function DriverDashboard() {
         {data && ['trips', 'requests', 'active', 'completed', 'customers', 'navigation'].includes(section) && <TripList key={section} trips={section === 'trips' ? all : section === 'requests' ? pending : section === 'completed' ? completed : section === 'customers' ? [...watch, ...completed] : watch} onSelect={select} tabs={section === 'trips'} />}
       </main>
     </div>
-    {selectedTrip && <TripDetails key={selectedTrip.assignment_id} trip={selectedTrip} section={section} close={() => setSelected(null)} busy={busy} error={error} onAction={act} />}
+    {activeTrackingId && <p role="status" className="fixed bottom-4 right-4 z-30 max-w-xs rounded-xl bg-slate-900 p-3 text-sm text-white shadow-lg">{trackingMessage}</p>}
+    {selectedTrip && <TripDetails key={selectedTrip.assignment_id} trip={selectedTrip} section={section} close={() => setSelected(null)} busy={busy} error={error} onAction={act} onTripChange={setTrackingId} trackingId={trackingId} onShare={setTrackingId} />}
     {selected && error && <p role="alert" className="fixed bottom-5 left-1/2 z-[60] w-max max-w-[90vw] -translate-x-1/2 rounded-xl bg-red-100 p-3 text-sm text-red-800">{error}</p>}
   </div>;
 }

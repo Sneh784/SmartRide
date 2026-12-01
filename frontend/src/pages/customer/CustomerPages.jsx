@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { bookingApi } from '../../api/bookingApi';
 import { customerApi } from '../../api/customerApi';
 import { paymentApi } from '../../api/paymentApi';
+import { BookingLiveTracking } from '../../components/tracking/LiveTracking';
 import BrowseVehicles from '../BrowseVehicles';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../hooks/useToast';
@@ -195,6 +196,7 @@ export function CustomerBookings({ mode = 'all' }) {
   const [actionId, setActionId] = useState(null);
   const [reviewTarget, setReviewTarget] = useState(null);
   const [reviewSaving, setReviewSaving] = useState(false);
+  const [openTracking, setOpenTracking] = useState(null);
   const title = mode === 'active' ? 'Active Rentals' : mode === 'history' ? 'Booking History' : 'My Bookings';
 
   const payBooking = async (booking) => {
@@ -336,6 +338,12 @@ export function CustomerBookings({ mode = 'all' }) {
                     ))}
                   </dl>
                   <AssignedDriver booking={booking} />
+                  {booking.bookingType === 'WITH_DRIVER' && ['ACTIVE', 'IN_PROGRESS'].includes(status) && (
+                    <details className="mt-3 rounded-xl border border-slate-200 p-3" onToggle={(event) => setOpenTracking(event.currentTarget.open ? booking.id : (openTracking === booking.id ? null : openTracking))} open={openTracking === booking.id}>
+                      <summary className="cursor-pointer text-sm font-bold">Live tracking</summary>
+                      {openTracking === booking.id && <BookingLiveTracking bookingId={booking.id} />}
+                    </details>
+                  )}
                   {status === 'PENDING' && <p className="mt-3 text-xs leading-5 text-amber-800">Waiting for the vendor to confirm. Payment opens after confirmation.</p>}
                 </div>
                 <div className="border-t border-slate-100 bg-slate-50/75 px-4 py-4 sm:px-6 sm:py-5 lg:border-t-0 lg:border-l">

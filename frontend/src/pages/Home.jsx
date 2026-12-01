@@ -2,6 +2,9 @@ import {CalendarRange, CarFront, CreditCard, MapPin, Search,ShieldCheck,Star,Use
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { vehicleApi } from '../api/vehicleApi';
+import RentalVehiclePhoto from './customer/RentalVehiclePhoto';
+
+const POPULAR_VEHICLE_COUNT = 9;
 
 const highlights = [
   {
@@ -343,7 +346,7 @@ export default function Home() {
           </div>
         ) : featuredVehicles.length ? (
           <div className="mt-8 grid gap-6 lg:grid-cols-3">
-            {featuredVehicles.slice(0, 3).map((vehicle) => {
+            {featuredVehicles.slice(0, POPULAR_VEHICLE_COUNT).map((vehicle) => {
               const title = vehicle.title || vehicle.name || `${vehicle.brand || ''} ${vehicle.model || ''}`.trim();
               const rate = Number(vehicle.dailyrate || vehicle.dailyRate || vehicle.priceperday || 0);
               const specs = [
@@ -354,9 +357,7 @@ export default function Home() {
               ].filter(Boolean);
               return (
                 <article key={vehicle.id} className="overflow-hidden rounded-[22px] border border-slate-200 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:border-orange-200 hover:shadow-xl motion-reduce:transition-none">
-                  <div className="flex h-56 items-center justify-center bg-gradient-to-br from-slate-100 via-orange-50 to-orange-100 text-[#E85D00]">
-                    <CarFront className="h-20 w-20 opacity-70" aria-hidden="true" />
-                  </div>
+                  <RentalVehiclePhoto vehicle={vehicle} className="h-56" />
                   <div className="space-y-3 px-4 pb-4 pt-4">
                     <div className="flex items-center justify-between gap-4">
                       <div>
