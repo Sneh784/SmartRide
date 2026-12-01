@@ -60,6 +60,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/driver/assignments/**", "/api/driver/profile", "/api/driver/profile/**").hasRole("DRIVER")
                 .requestMatchers("/api/v1/auth/**", "/actuator/health").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/vehicles", "/api/v1/vehicles/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/tracking/socket").permitAll()
                 .requestMatchers("/api/v1/customer/**").hasRole("CUSTOMER")
                 .anyRequest().authenticated())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

@@ -34,25 +34,28 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (authorization != null && authorization.startsWith("Bearer ")
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                String email = jwtService.getUsernameFromToken(authorization.substring(7));
-                userRepository.findByEmail(email).filter(User::isActive).ifPresent(user -> {
-                    var authorities = user.getRoles().stream()
-                            .filter(role -> isRoleAccessApproved(user, role.getName().name()))
-                            .map(role -> new SimpleGrantedAuthority("ROLE_" + role.getName().name()))
-                            .collect(Collectors.toSet());
-                    if (authorities.isEmpty() && user.getRole() != null
-                            && isRoleAccessApproved(user, user.getRole().name())) {
-                        authorities.add(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
-                    }
-                    var authentication = new UsernamePasswordAuthenticationToken(
-                            user.getEmail(), null, authorities);
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                });
+                var authentication = authenticate(authorization.substring(7));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (JwtException | IllegalArgumentException ignored) {
                 SecurityContextHolder.clearContext();
             }
         }
         filterChain.doFilter(request, response);
+    }
+
+    public UsernamePasswordAuthenticationToken authenticate(String token) {
+        String email = jwtService.getUsernameFromToken(token);
+        return userRepository.findByEmail(email).filter(User::isActive).map(user -> {
+            var authorities = user.getRoles().stream()
+                    .filter(role -> isRoleAccessApproved(user, role.getName().name()))
+                    .map(role -> new SimpleGrantedAuthority("ROLE_" + role.getName().name()))
+                    .collect(Collectors.toSet());
+            if (authorities.isEmpty() && user.getRole() != null
+                    && isRoleAccessApproved(user, user.getRole().name())) {
+                authorities.add(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
+            }
+            return new UsernamePasswordAuthenticationToken(user.getEmail(), null, authorities);
+        }).orElse(null);
     }
 
     private static boolean isRoleAccessApproved(User user, String role) {
